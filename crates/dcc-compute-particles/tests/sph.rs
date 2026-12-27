@@ -249,7 +249,7 @@ fn domain_wall_clamping_reports_penetration_and_validation() {
 }
 
 #[test]
-fn shepard_corrects_rest_state_boundary_density_and_preserves_invariants() {
+fn continuity_handles_rest_state_compression_and_invariants() {
     let spacing = 0.05;
     let (particles, velocities) = lattice_fixture(7, spacing);
     let params = default_params(spacing);
@@ -261,34 +261,61 @@ fn shepard_corrects_rest_state_boundary_density_and_preserves_invariants() {
     assert_eq!(r_base.density_mode, DensityEstimationMode::Baseline);
     assert!(r_base.boundary_density_rel_error_max > 0.1);
 
-    let mut shepard_stream = SphState::new(particles.clone(), velocities.clone(), &params)
+    let mut cont_stream = SphState::new(particles.clone(), velocities.clone(), &params)
         .unwrap()
-        .with_density_mode(DensityEstimationMode::Shepard);
-    let mut shepard_csr = SphState::new(particles, velocities, &params)
+        .with_density_mode(DensityEstimationMode::Continuity);
+    let mut cont_csr = SphState::new(particles, velocities, &params)
         .unwrap()
-        .with_density_mode(DensityEstimationMode::Shepard);
+        .with_density_mode(DensityEstimationMode::Continuity);
 
-    let r_stream = shepard_stream
+    let r_stream = cont_stream
         .evaluate(&params, None, NeighborStorageMode::Stream)
         .unwrap();
-    let r_csr = shepard_csr
+    let r_csr = cont_csr
         .evaluate(&params, None, NeighborStorageMode::Csr)
         .unwrap();
 
     assert!(r_stream.all_finite && r_csr.all_finite);
-    assert_eq!(r_stream.density_mode, DensityEstimationMode::Shepard);
+    assert_eq!(r_stream.density_mode, DensityEstimationMode::Continuity);
     assert_eq!(r_stream.directed_neighbors, r_csr.directed_neighbors);
-    assert_eq!(shepard_stream.densities_kg_m3, shepard_csr.densities_kg_m3);
-    assert_eq!(shepard_stream.pressures_pa, shepard_csr.pressures_pa);
-    assert_eq!(
-        shepard_stream.accelerations_m_s2,
-        shepard_csr.accelerations_m_s2
-    );
+    assert_eq!(cont_stream.densities_kg_m3, cont_csr.densities_kg_m3);
+    assert_eq!(cont_stream.pressures_pa, cont_csr.pressures_pa);
+    assert_eq!(cont_stream.accelerations_m_s2, cont_csr.accelerations_m_s2);
     assert!(
         r_stream.boundary_density_rel_error_max < 1e-12,
-        "expected Shepard rest-state boundary density error ~0, got {}",
+        "expected Continuity rest-state boundary density error ~0, got {}",
         r_stream.boundary_density_rel_error_max
     );
+
+    // Compression response: two particles moving toward each other must increase density above
+    // rho_0, generate positive Tait pressure, and produce repulsive acceleration.
+    let pair = vec![
+        Particle {
+            id: 1,
+            position_m: [0.0, 0.0, 0.0],
+        },
+        Particle {
+            id: 2,
+            position_m: [spacing, 0.0, 0.0],
+        },
+    ];
+    let pair_vel = vec![[1.0, 0.0, 0.0], [-1.0, 0.0, 0.0]];
+    let mut no_grav = params;
+    no_grav.gravity_m_s2 = [0.0, 0.0, 0.0];
+    let mut comp = SphState::new(pair, pair_vel, &no_grav)
+        .unwrap()
+        .with_density_mode(DensityEstimationMode::Continuity);
+    let r_comp = comp
+        .evaluate(&no_grav, None, NeighborStorageMode::Stream)
+        .unwrap();
+    assert!(r_comp.all_finite);
+    assert!(comp.densities_kg_m3[0] > no_grav.rest_density_kg_m3);
+    assert!(comp.densities_kg_m3[1] > no_grav.rest_density_kg_m3);
+    assert!(comp.pressures_pa[0] > 0.0);
+    assert!(comp.pressures_pa[1] > 0.0);
+    // Repulsive acceleration pushes particle 0 left (-x) and particle 1 right (+x).
+    assert!(comp.accelerations_m_s2[0][0] < 0.0);
+    assert!(comp.accelerations_m_s2[1][0] > 0.0);
 
     // Linear momentum conservation without gravity or walls.
     let (mp, mut mv) = lattice_fixture(4, spacing);
@@ -296,11 +323,9 @@ fn shepard_corrects_rest_state_boundary_density_and_preserves_invariants() {
         v[0] = ((i % 3) as f64 - 1.0) * 0.25;
         v[1] = (((i / 3) % 3) as f64 - 1.0) * 0.15;
     }
-    let mut no_grav = params;
-    no_grav.gravity_m_s2 = [0.0, 0.0, 0.0];
     let mut ms = SphState::new(mp, mv, &no_grav)
         .unwrap()
-        .with_density_mode(DensityEstimationMode::Shepard);
+        .with_density_mode(DensityEstimationMode::Continuity);
     let p0 = ms
         .evaluate(&no_grav, None, NeighborStorageMode::Stream)
         .unwrap()
@@ -312,7 +337,7 @@ fn shepard_corrects_rest_state_boundary_density_and_preserves_invariants() {
     for (axis, &expected) in p0.iter().enumerate() {
         assert!(
             (after.total_momentum_kg_m_s[axis] - expected).abs() < 1e-12,
-            "axis {axis} momentum drifted under Shepard: before={expected}, after={}",
+            "axis {axis} momentum drifted under Continuity: before={expected}, after={}",
             after.total_momentum_kg_m_s[axis]
         );
     }

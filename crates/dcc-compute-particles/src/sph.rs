@@ -173,11 +173,11 @@ pub enum DensityEstimationMode {
     /// boundary kernel-truncation deficit at rest (baseline).
     #[default]
     Baseline,
-    /// Zeroth-order Shepard-normalized density using each neighbor's prior density estimate
-    /// `V_j = m / rho_j_prev`: `rho_i = sum_j m * W(r_ij, h) / sum_j V_j * W(r_ij, h)`.
-    /// Corrects the truncated kernel partition of unity at free surfaces and boundaries without
-    /// modifying neighbor queries or introducing artificial tuning constants.
-    Shepard,
+    /// Weakly-compressible SPH continuity equation evolution:
+    /// `d(rho_i)/dt = sum_j m * (v_i - v_j) . grad W(r_ij, h)` integrated from `rho_0`.
+    /// At rest (`v = 0`) the density remains exactly `rho_0` with zero free-surface truncation
+    /// deficit, while converging particles produce genuine compression (`rho > rho_0`, `p > 0`).
+    Continuity,
 }
 
 /// Per-step diagnostic summary including rest-state boundary density error and conservation stats.
@@ -325,14 +325,12 @@ impl SphState {
         let mut scratch = Vec::new();
         let w_self = cubic_spline_w(0.0, h);
         let mut directed_neighbors = 0usize;
-        let prev_densities = match self.density_mode {
-            DensityEstimationMode::Baseline => Vec::new(),
-            DensityEstimationMode::Shepard => self.densities_kg_m3.clone(),
-        };
+        let dt = params.dt_s;
 
         // Pass 1: density and pressure
         for i in 0..n {
             let p_i = self.particles[i].position_m;
+            let v_i = self.velocities_m_s[i];
             let row: &[u32] = match csr {
                 Some(ref c) => c.row(i).ok_or("csr row missing")?,
                 None => {
@@ -341,32 +339,37 @@ impl SphState {
                 }
             };
             directed_neighbors += row.len();
-            let mut rho_sum = m * w_self;
-            let mut vol_w_sum = match self.density_mode {
-                DensityEstimationMode::Baseline => 0.0,
-                DensityEstimationMode::Shepard => (m / prev_densities[i]) * w_self,
-            };
-            for &nid in row {
-                let j = resolve_row(nid)?;
-                let p_j = self.particles[j].position_m;
-                let dx = p_i[0] - p_j[0];
-                let dy = p_i[1] - p_j[1];
-                let dz = p_i[2] - p_j[2];
-                let r = (dx * dx + dy * dy + dz * dz).sqrt();
-                let w_ij = cubic_spline_w(r, h);
-                rho_sum += m * w_ij;
-                if self.density_mode == DensityEstimationMode::Shepard {
-                    vol_w_sum += (m / prev_densities[j]) * w_ij;
-                }
-            }
             let rho = match self.density_mode {
-                DensityEstimationMode::Baseline => rho_sum,
-                DensityEstimationMode::Shepard => {
-                    if vol_w_sum > 0.0 {
-                        rho_sum / vol_w_sum
-                    } else {
-                        rho_sum
+                DensityEstimationMode::Baseline => {
+                    let mut rho_sum = m * w_self;
+                    for &nid in row {
+                        let j = resolve_row(nid)?;
+                        let p_j = self.particles[j].position_m;
+                        let dx = p_i[0] - p_j[0];
+                        let dy = p_i[1] - p_j[1];
+                        let dz = p_i[2] - p_j[2];
+                        let r = (dx * dx + dy * dy + dz * dz).sqrt();
+                        rho_sum += m * cubic_spline_w(r, h);
                     }
+                    rho_sum
+                }
+                DensityEstimationMode::Continuity => {
+                    let mut drho_dt = 0.0;
+                    for &nid in row {
+                        let j = resolve_row(nid)?;
+                        let p_j = self.particles[j].position_m;
+                        let v_j = self.velocities_m_s[j];
+                        let r_ij = [p_i[0] - p_j[0], p_i[1] - p_j[1], p_i[2] - p_j[2]];
+                        let v_ij = [v_i[0] - v_j[0], v_i[1] - v_j[1], v_i[2] - v_j[2]];
+                        let grad_w = cubic_spline_grad_w(r_ij, h);
+                        drho_dt +=
+                            m * (v_ij[0] * grad_w[0] + v_ij[1] * grad_w[1] + v_ij[2] * grad_w[2]);
+                    }
+                    let next_rho = self.densities_kg_m3[i] + drho_dt * dt;
+                    if !next_rho.is_finite() || next_rho <= 0.0 {
+                        return Err("continuity density became non-positive or non-finite".into());
+                    }
+                    next_rho
                 }
             };
             self.densities_kg_m3[i] = rho;
