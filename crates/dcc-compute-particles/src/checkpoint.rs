@@ -10,6 +10,10 @@ use std::path::Path;
 /// Required unit system tag for persisted SPH checkpoints.
 pub const CHECKPOINT_UNITS_SI: &str = "SI_m_kg_s";
 
+/// Hard upper bound on particle rows accepted by [`SphCheckpoint::from_text`] to prevent
+/// unbounded allocation on malformed inputs.
+pub const MAX_CHECKPOINT_PARTICLES: usize = 10_000_000;
+
 /// Deterministic checkpoint schema carried across process boundaries.
 ///
 /// Floating-point values are encoded as 16-hex-digit IEEE-754 bit patterns (`f64::to_bits()`)
@@ -97,8 +101,10 @@ impl SphCheckpoint {
             if self.state.velocities_m_s[i].iter().any(|x| !x.is_finite()) {
                 return Err(format!("non-finite velocity at particle row {i}"));
             }
-            if !self.state.densities_kg_m3[i].is_finite() {
-                return Err(format!("non-finite density at particle row {i}"));
+            if !self.state.densities_kg_m3[i].is_finite() || self.state.densities_kg_m3[i] <= 0.0 {
+                return Err(format!(
+                    "density must be finite and positive at particle row {i}"
+                ));
             }
             if !self.state.pressures_pa[i].is_finite() {
                 return Err(format!("non-finite pressure at particle row {i}"));
@@ -251,6 +257,11 @@ impl SphCheckpoint {
         let count: usize = next_prefixed(&mut lines, "count=")?
             .parse()
             .map_err(|e| format!("invalid particle count: {e}"))?;
+        if count == 0 || count > MAX_CHECKPOINT_PARTICLES {
+            return Err(format!(
+                "checkpoint particle count must be in 1..={MAX_CHECKPOINT_PARTICLES}, got {count}"
+            ));
+        }
 
         let mut particles = Vec::with_capacity(count);
         let mut velocities_m_s = Vec::with_capacity(count);
@@ -309,6 +320,10 @@ impl SphCheckpoint {
                 parse_f64(cols[11], "acceleration_m_s2[2]")?,
             ]);
             is_boundary_layer.push(boundary_flag);
+        }
+
+        if let Some(extra) = lines.next() {
+            return Err(format!("unexpected trailing checkpoint line: '{extra}'"));
         }
 
         let cp = Self {
@@ -370,6 +385,7 @@ pub fn evaluate_hydrostatic_profile(
     surface_y_m: f64,
     mid_y_m: f64,
 ) -> Result<HydrostaticProfileReport, String> {
+    params.validate()?;
     if !surface_y_m.is_finite() || !mid_y_m.is_finite() {
         return Err("surface_y_m and mid_y_m must be finite".into());
     }
@@ -435,10 +451,9 @@ fn fmt_f64(v: f64) -> String {
 }
 
 fn parse_f64(s: &str, field: &str) -> Result<f64, String> {
-    if s.len() != 16 {
+    if s.len() != 16 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(format!(
-            "invalid hex f64 width for {field}: expected 16 chars, got {}",
-            s.len()
+            "invalid hex f64 width/digits for {field}: expected 16 ASCII hex chars, got '{s}'"
         ));
     }
     let bits =

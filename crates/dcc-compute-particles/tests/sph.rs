@@ -540,8 +540,17 @@ fn water_column_gravity_wall_and_fresh_process_resume() {
     assert!(
         hydro.mean_abs_error_pa.is_finite()
             && hydro.max_abs_error_pa.is_finite()
-            && hydro.rmse_pa.is_finite(),
+            && hydro.rmse_pa.is_finite()
+            && hydro.mean_rel_error.is_finite(),
         "hydrostatic error metrics must be finite"
+    );
+    // Regression bounds against measured baseline (not physical accuracy certification).
+    assert!(
+        hydro.rmse_pa < 1500.0 && hydro.max_abs_error_pa < 2500.0 && hydro.mean_rel_error < 15.0,
+        "hydrostatic error regressed beyond baseline envelope: rmse={} max_abs={} mean_rel={}",
+        hydro.rmse_pa,
+        hydro.max_abs_error_pa,
+        hydro.mean_rel_error
     );
     assert!(
         bot_mean_p > 0.0 && bot_mean_p > top_mean_p,
@@ -747,4 +756,40 @@ fn checkpoint_rejects_density_mode_mismatch() {
     // state.density_mode is still Continuity
     assert!(cp.validate().is_err());
     assert!(cp.to_text().is_err());
+}
+
+#[test]
+fn checkpoint_hardening_rejects_invalid_inputs() {
+    let valid_text = sample_checkpoint().to_text().unwrap();
+
+    // Particle row cap before allocation.
+    let huge_count = valid_text.replacen("count=8", "count=999999999", 1);
+    assert!(SphCheckpoint::from_text(&huge_count).is_err());
+
+    // Zero particle count.
+    let zero_count = valid_text.replacen("count=8", "count=0", 1);
+    assert!(SphCheckpoint::from_text(&zero_count).is_err());
+
+    // Trailing unexpected line.
+    let trailing = format!("{valid_text}extra=unexpected\n");
+    assert!(SphCheckpoint::from_text(&trailing).is_err());
+
+    // Non-positive density rejected.
+    let mut zero_rho = sample_checkpoint();
+    zero_rho.state.densities_kg_m3[0] = 0.0;
+    assert!(zero_rho.validate().is_err());
+    let mut neg_rho = sample_checkpoint();
+    neg_rho.state.densities_kg_m3[0] = -10.0;
+    assert!(neg_rho.validate().is_err());
+
+    // Leading '+' rejected in hex f64 fields.
+    let time_hex = format!("{:016x}", 0.01f64.to_bits());
+    let plus_hex = format!("+{}", &time_hex[1..]);
+    assert!(SphCheckpoint::from_text(&valid_text.replace(&time_hex, &plus_hex)).is_err());
+
+    // evaluate_hydrostatic_profile validates params.
+    let cp = sample_checkpoint();
+    let mut bad_params = cp.params;
+    bad_params.rest_density_kg_m3 = -1.0;
+    assert!(evaluate_hydrostatic_profile(&cp.state, &bad_params, 0.2, 0.1).is_err());
 }
