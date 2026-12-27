@@ -539,5 +539,86 @@ fn contact_sdk_cli_mcp_parity_and_refusal() {
         .unwrap()
         .contains("degenerate"));
 
+    // Static EE parity
+    let static_ee_args = json!({
+        "schema_version": 1,
+        "query": {
+            "mode": "static_ee",
+            "edge_a": [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
+            "edge_b": [[0.5, -0.5, 0.0], [0.5, 0.5, 0.0]],
+            "tolerance_m": 0.001
+        }
+    });
+    let static_ee_sdk = dcc_compute_mesh::contact::query_static_ee(
+        [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
+        [[0.5, -0.5, 0.0], [0.5, 0.5, 0.0]],
+        0.001,
+    )
+    .unwrap();
+    let static_ee_mcp = s.rpc(
+        json!(7),
+        "tools/call",
+        json!({"name": CONTACTS, "arguments": static_ee_args}),
+    );
+    assert_eq!(static_ee_mcp["result"]["isError"], false);
+    assert_eq!(
+        static_ee_mcp["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap(),
+        json!({"ok": true, "report": static_ee_sdk}).to_string()
+    );
+
+    // Swept EE parity
+    let swept_ee_args = json!({
+        "schema_version": 1,
+        "query": {
+            "mode": "swept_ee",
+            "edge_a_start": [[0.0, 0.0, 0.5], [1.0, 0.0, 0.5]],
+            "edge_a_end": [[0.0, 0.0, -0.5], [1.0, 0.0, -0.5]],
+            "edge_b_start": [[0.5, -0.5, 0.0], [0.5, 0.5, 0.0]],
+            "edge_b_end": [[0.5, -0.5, 0.0], [0.5, 0.5, 0.0]],
+            "config": {
+                "tolerance_m": 0.001,
+                "time_resolution": 0.001,
+                "max_evals": 4096,
+                "max_findings": 100
+            }
+        }
+    });
+    let swept_ee_sdk = dcc_compute_mesh::contact::query_swept_ee(
+        [[0.0, 0.0, 0.5], [1.0, 0.0, 0.5]],
+        [[0.0, 0.0, -0.5], [1.0, 0.0, -0.5]],
+        [[0.5, -0.5, 0.0], [0.5, 0.5, 0.0]],
+        [[0.5, -0.5, 0.0], [0.5, 0.5, 0.0]],
+        &swept_cfg,
+    )
+    .unwrap();
+    let swept_ee_mcp = s.rpc(
+        json!(8),
+        "tools/call",
+        json!({"name": CONTACTS, "arguments": swept_ee_args.clone()}),
+    );
+    assert_eq!(swept_ee_mcp["result"]["isError"], false);
+    assert_eq!(
+        swept_ee_mcp["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap(),
+        json!({"ok": true, "report": swept_ee_sdk}).to_string()
+    );
+
+    // Negative: unknown field inside SweptConfig
+    let mut bad_cfg = swept_ee_args;
+    bad_cfg["query"]["config"]["unknown_opt"] = json!(true);
+    let r = s.rpc(
+        json!(9),
+        "tools/call",
+        json!({"name": CONTACTS, "arguments": bad_cfg}),
+    );
+    assert_eq!(r["result"]["isError"], true);
+    assert!(r["result"]["structuredContent"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("unknown field"));
+
     s.close();
 }

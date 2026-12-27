@@ -3,6 +3,7 @@
 pub mod contact;
 pub mod reference_projection;
 pub mod spatial;
+pub mod xpbd;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 pub type V = [f64; 3];
