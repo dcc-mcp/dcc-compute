@@ -11,6 +11,7 @@ use std::collections::BTreeSet;
 
 /// Configuration for conservative swept contact queries over normalized time `t in [0, 1]`.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SweptConfig {
     /// Positive contact thickness / tolerance in meters.
     pub tolerance_m: f64,
