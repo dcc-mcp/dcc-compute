@@ -1,0 +1,120 @@
+{
+  "schema_version": 1,
+  "coordinate_space": "world",
+  "revision": "topology-1",
+  "unit": "meters",
+  "tolerance_m": 1e-06,
+  "checks": [
+    "topology",
+    "broad_phase"
+  ],
+  "objects": [
+    {
+      "id": "asset",
+      "transform_determinant": 1,
+      "vertices": [
+        {
+          "id": "a",
+          "position": [
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "id": "b",
+          "position": [
+            1,
+            0,
+            0
+          ]
+        },
+        {
+          "id": "c",
+          "position": [
+            0,
+            1,
+            0
+          ]
+        },
+        {
+          "id": "d",
+          "position": [
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "id": "e",
+          "position": [
+            1,
+            0,
+            0
+          ]
+        },
+        {
+          "id": "f",
+          "position": [
+            0,
+            1,
+            0
+          ]
+        },
+        {
+          "id": "isolated",
+          "position": [
+            4,
+            4,
+            4
+          ]
+        }
+      ],
+      "faces": [
+        {
+          "id": "first",
+          "component_id": "source-A",
+          "vertices": [
+            0,
+            1,
+            2
+          ]
+        },
+        {
+          "id": "duplicate",
+          "component_id": "source-A",
+          "vertices": [
+            2,
+            1,
+            0
+          ]
+        },
+        {
+          "id": "separate",
+          "component_id": "source-B",
+          "vertices": [
+            3,
+            4,
+            5
+          ]
+        },
+        {
+          "id": "degenerate",
+          "vertices": [
+            0,
+            0,
+            1
+          ]
+        },
+        {
+          "id": "invalid",
+          "vertices": [
+            0,
+            2,
+            99
+          ]
+        }
+      ]
+    }
+  ]
+}

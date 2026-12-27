@@ -94,6 +94,7 @@ fn actual_stdio_three_way_parity() {
     assert_eq!(tools.len(), 2);
     for (name, op, file) in [
         (INSPECT, "inspect", "static-crossing.json"),
+        (INSPECT, "inspect", "topology-broadphase.json"),
         (SWEPT, "swept", "swept-reentry.json"),
     ] {
         let t = tools.iter().find(|v| v["name"] == name).unwrap();

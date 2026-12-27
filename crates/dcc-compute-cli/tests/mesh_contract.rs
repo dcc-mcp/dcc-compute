@@ -85,3 +85,46 @@ fn malformed_and_version_refusal() {
     let q: Value = serde_json::from_slice(&out.stderr).unwrap();
     assert_eq!(q["error_code"], "invalid_or_unsupported_input");
 }
+#[test]
+fn indexed_components_and_broad_phase_are_independent_and_read_only() {
+    let path = example("topology-broadphase.json");
+    let raw = std::fs::read(&path).unwrap();
+    let r = dcc_compute_mesh::inspect(serde_json::from_slice::<Snapshot>(&raw).unwrap()).unwrap();
+    assert_eq!(r.input_vertices, 7);
+    assert_eq!(r.input_faces, 5);
+    assert_eq!(r.evaluated_valid_faces, 3);
+    assert_eq!(r.counts["duplicate_indexed_face"], 1);
+    assert_eq!(r.counts["invalid_face_index"], 1);
+    assert_eq!(r.counts["degenerate_face"], 1);
+    let c = r.components.as_ref().unwrap();
+    assert_eq!(c.component_count, 3);
+    assert_eq!(c.isolated_vertices, 1);
+    assert_eq!(c.components[0].seed_vertex_id, "a");
+    assert_eq!(c.components[0].valid_face_count, 2);
+    assert_eq!(c.components[1].seed_vertex_id, "d");
+    assert_eq!(c.components[1].valid_face_count, 1);
+    assert_eq!(c.components[2].seed_vertex_id, "isolated");
+    let duplicated = r
+        .findings
+        .iter()
+        .find(|f| f.kind == "duplicate_indexed_face")
+        .unwrap();
+    assert_eq!(duplicated.face_id.as_deref(), Some("duplicate"));
+    assert_eq!(duplicated.other_face_id.as_deref(), Some("first"));
+    let b = r.broad_phase.as_ref().unwrap();
+    assert_eq!(b.candidate_pair_count, 3);
+    assert_eq!(b.examples[0].face_id, "first");
+    assert_eq!(b.examples[0].other_face_id, "duplicate");
+    assert_eq!(
+        b.examples[1].other_component_id.as_deref(),
+        Some("source-B")
+    );
+    assert_eq!(r.pairs_checked, 0);
+    assert!(!r.counts.contains_key("coplanar_overlap"));
+    assert_eq!(r.checks[&Check::BroadPhase], "partial_invalid_geometry");
+    assert_eq!(
+        cli("inspect", &path),
+        serde_json::json!({"ok":true,"report":r}).to_string()
+    );
+    assert_eq!(std::fs::read(path).unwrap(), raw);
+}
