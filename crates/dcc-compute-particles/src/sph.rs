@@ -165,11 +165,31 @@ pub fn tait_pressure(density: f64, params: &SphParams) -> f64 {
     }
 }
 
+/// Density estimation strategy for rest-state boundary handling.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DensityEstimationMode {
+    /// Raw SPH summation `rho_i = sum_j m * W(r_ij, h)`. Exposes the classic free-surface and
+    /// boundary kernel-truncation deficit at rest (baseline).
+    #[default]
+    Baseline,
+    /// Zeroth-order Shepard-normalized density using each neighbor's prior density estimate
+    /// `V_j = m / rho_j_prev`: `rho_i = sum_j m * W(r_ij, h) / sum_j V_j * W(r_ij, h)`.
+    /// Corrects the truncated kernel partition of unity at free surfaces and boundaries without
+    /// modifying neighbor queries or introducing artificial tuning constants.
+    Shepard,
+}
+
 /// Per-step diagnostic summary including rest-state boundary density error and conservation stats.
+///
+/// When returned from [`SphState::step`], density and neighbor statistics reflect the
+/// start-of-step evaluation while `total_momentum_kg_m_s`, `kinetic_energy_j`, and
+/// `max_boundary_penetration_m` are updated after symplectic Euler integration.
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct SphStepReport {
     pub step_index: u64,
     pub storage_mode: NeighborStorageMode,
+    pub density_mode: DensityEstimationMode,
     pub active_particles: usize,
     pub occupied_cells: usize,
     pub directed_neighbors: usize,
@@ -198,6 +218,7 @@ pub struct SphState {
     pub pressures_pa: Vec<f64>,
     pub accelerations_m_s2: Vec<[f64; 3]>,
     pub is_boundary_layer: Vec<bool>,
+    pub density_mode: DensityEstimationMode,
     pub step_index: u64,
 }
 
@@ -251,8 +272,15 @@ impl SphState {
             pressures_pa: vec![0.0; n],
             accelerations_m_s2: vec![[0.0; 3]; n],
             is_boundary_layer,
+            density_mode: DensityEstimationMode::Baseline,
             step_index: 0,
         })
+    }
+
+    /// Select the density estimation mode (default: [`DensityEstimationMode::Baseline`]).
+    pub fn with_density_mode(mut self, mode: DensityEstimationMode) -> Self {
+        self.density_mode = mode;
+        self
     }
 
     /// Evaluate density, pressure, and accelerations without advancing positions/velocities.
@@ -297,6 +325,10 @@ impl SphState {
         let mut scratch = Vec::new();
         let w_self = cubic_spline_w(0.0, h);
         let mut directed_neighbors = 0usize;
+        let prev_densities = match self.density_mode {
+            DensityEstimationMode::Baseline => Vec::new(),
+            DensityEstimationMode::Shepard => self.densities_kg_m3.clone(),
+        };
 
         // Pass 1: density and pressure
         for i in 0..n {
@@ -309,7 +341,11 @@ impl SphState {
                 }
             };
             directed_neighbors += row.len();
-            let mut rho = m * w_self;
+            let mut rho_sum = m * w_self;
+            let mut vol_w_sum = match self.density_mode {
+                DensityEstimationMode::Baseline => 0.0,
+                DensityEstimationMode::Shepard => (m / prev_densities[i]) * w_self,
+            };
             for &nid in row {
                 let j = resolve_row(nid)?;
                 let p_j = self.particles[j].position_m;
@@ -317,8 +353,22 @@ impl SphState {
                 let dy = p_i[1] - p_j[1];
                 let dz = p_i[2] - p_j[2];
                 let r = (dx * dx + dy * dy + dz * dz).sqrt();
-                rho += m * cubic_spline_w(r, h);
+                let w_ij = cubic_spline_w(r, h);
+                rho_sum += m * w_ij;
+                if self.density_mode == DensityEstimationMode::Shepard {
+                    vol_w_sum += (m / prev_densities[j]) * w_ij;
+                }
             }
+            let rho = match self.density_mode {
+                DensityEstimationMode::Baseline => rho_sum,
+                DensityEstimationMode::Shepard => {
+                    if vol_w_sum > 0.0 {
+                        rho_sum / vol_w_sum
+                    } else {
+                        rho_sum
+                    }
+                }
+            };
             self.densities_kg_m3[i] = rho;
             self.pressures_pa[i] = tait_pressure(rho, params);
         }
@@ -513,6 +563,7 @@ impl SphState {
         SphStepReport {
             step_index: self.step_index,
             storage_mode: mode,
+            density_mode: self.density_mode,
             active_particles: n,
             occupied_cells,
             directed_neighbors,

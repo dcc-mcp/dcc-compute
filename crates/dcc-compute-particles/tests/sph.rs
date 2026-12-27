@@ -1,7 +1,7 @@
 use dcc_compute_particles::{
     sph::{
-        cubic_spline_grad_w, cubic_spline_w, tait_pressure, DomainBounds, NeighborStorageMode,
-        SphParams, SphState,
+        cubic_spline_grad_w, cubic_spline_w, tait_pressure, DensityEstimationMode, DomainBounds,
+        NeighborStorageMode, SphParams, SphState,
     },
     Particle,
 };
@@ -246,4 +246,74 @@ fn domain_wall_clamping_reports_penetration_and_validation() {
     }
     .validate()
     .is_err());
+}
+
+#[test]
+fn shepard_corrects_rest_state_boundary_density_and_preserves_invariants() {
+    let spacing = 0.05;
+    let (particles, velocities) = lattice_fixture(7, spacing);
+    let params = default_params(spacing);
+
+    let mut baseline = SphState::new(particles.clone(), velocities.clone(), &params).unwrap();
+    let r_base = baseline
+        .evaluate(&params, None, NeighborStorageMode::Stream)
+        .unwrap();
+    assert_eq!(r_base.density_mode, DensityEstimationMode::Baseline);
+    assert!(r_base.boundary_density_rel_error_max > 0.1);
+
+    let mut shepard_stream = SphState::new(particles.clone(), velocities.clone(), &params)
+        .unwrap()
+        .with_density_mode(DensityEstimationMode::Shepard);
+    let mut shepard_csr = SphState::new(particles, velocities, &params)
+        .unwrap()
+        .with_density_mode(DensityEstimationMode::Shepard);
+
+    let r_stream = shepard_stream
+        .evaluate(&params, None, NeighborStorageMode::Stream)
+        .unwrap();
+    let r_csr = shepard_csr
+        .evaluate(&params, None, NeighborStorageMode::Csr)
+        .unwrap();
+
+    assert!(r_stream.all_finite && r_csr.all_finite);
+    assert_eq!(r_stream.density_mode, DensityEstimationMode::Shepard);
+    assert_eq!(r_stream.directed_neighbors, r_csr.directed_neighbors);
+    assert_eq!(shepard_stream.densities_kg_m3, shepard_csr.densities_kg_m3);
+    assert_eq!(shepard_stream.pressures_pa, shepard_csr.pressures_pa);
+    assert_eq!(
+        shepard_stream.accelerations_m_s2,
+        shepard_csr.accelerations_m_s2
+    );
+    assert!(
+        r_stream.boundary_density_rel_error_max < 1e-12,
+        "expected Shepard rest-state boundary density error ~0, got {}",
+        r_stream.boundary_density_rel_error_max
+    );
+
+    // Linear momentum conservation without gravity or walls.
+    let (mp, mut mv) = lattice_fixture(4, spacing);
+    for (i, v) in mv.iter_mut().enumerate() {
+        v[0] = ((i % 3) as f64 - 1.0) * 0.25;
+        v[1] = (((i / 3) % 3) as f64 - 1.0) * 0.15;
+    }
+    let mut no_grav = params;
+    no_grav.gravity_m_s2 = [0.0, 0.0, 0.0];
+    let mut ms = SphState::new(mp, mv, &no_grav)
+        .unwrap()
+        .with_density_mode(DensityEstimationMode::Shepard);
+    let p0 = ms
+        .evaluate(&no_grav, None, NeighborStorageMode::Stream)
+        .unwrap()
+        .total_momentum_kg_m_s;
+    let after = ms
+        .step(&no_grav, None, NeighborStorageMode::Stream)
+        .unwrap();
+    assert!(after.all_finite);
+    for (axis, &expected) in p0.iter().enumerate() {
+        assert!(
+            (after.total_momentum_kg_m_s[axis] - expected).abs() < 1e-12,
+            "axis {axis} momentum drifted under Shepard: before={expected}, after={}",
+            after.total_momentum_kg_m_s[axis]
+        );
+    }
 }
