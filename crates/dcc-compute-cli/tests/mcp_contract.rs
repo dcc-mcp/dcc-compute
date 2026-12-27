@@ -8,6 +8,7 @@ use std::{
 };
 const INSPECT: &str = "compute_mesh_ops__inspect_quality";
 const SWEPT: &str = "compute_mesh_ops__inspect_swept_primitives";
+const CONTACTS: &str = "compute_mesh_ops__query_contacts";
 const NEIGHBORS: &str = "compute_particle_ops__inspect_neighbors";
 struct Server {
     child: Child,
@@ -93,12 +94,13 @@ fn feature_profile_catalogue_and_disabled_domain_refusal() {
     s.init("2025-11-25");
     let l = s.rpc(json!(1), "tools/list", json!({}));
     let tools = l["result"]["tools"].as_array().unwrap();
-    let expected_count = (if cfg!(feature = "mesh") { 2 } else { 0 })
+    let expected_count = (if cfg!(feature = "mesh") { 3 } else { 0 })
         + (if cfg!(feature = "particles") { 1 } else { 0 });
     assert_eq!(tools.len(), expected_count);
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
     assert_eq!(names.contains(&INSPECT), cfg!(feature = "mesh"));
     assert_eq!(names.contains(&SWEPT), cfg!(feature = "mesh"));
+    assert_eq!(names.contains(&CONTACTS), cfg!(feature = "mesh"));
     assert_eq!(names.contains(&NEIGHBORS), cfg!(feature = "particles"));
 
     if !cfg!(feature = "mesh") {
@@ -123,6 +125,30 @@ fn feature_profile_catalogue_and_disabled_domain_refusal() {
         let err: Value = serde_json::from_slice(&denied.stderr).unwrap();
         assert_eq!(err["ok"], false);
         assert!(err["message"].as_str().unwrap().contains("not enabled"));
+        let contact_mcp = s.rpc(
+            json!(21),
+            "tools/call",
+            json!({"name": CONTACTS, "arguments": {}}),
+        );
+        assert_eq!(contact_mcp["error"]["code"], -32602);
+        assert!(contact_mcp["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("not enabled"));
+        let contact_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/mesh/contact-static-vf.json");
+        let contact_denied = Command::new(env!("CARGO_BIN_EXE_dcc-compute"))
+            .args(["mesh", "contact"])
+            .arg(&contact_path)
+            .output()
+            .unwrap();
+        assert_eq!(contact_denied.status.code(), Some(2));
+        let contact_err: Value = serde_json::from_slice(&contact_denied.stderr).unwrap();
+        assert_eq!(contact_err["ok"], false);
+        assert!(contact_err["message"]
+            .as_str()
+            .unwrap()
+            .contains("not enabled"));
     }
     if !cfg!(feature = "particles") {
         let r = s.rpc(
@@ -158,7 +184,7 @@ fn actual_stdio_three_way_parity() {
     assert_eq!(r["result"]["serverInfo"]["name"], "dcc-compute");
     let l = s.rpc(json!(1), "tools/list", json!({}));
     let tools = l["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 3);
+    assert_eq!(tools.len(), 4);
     for (name, op, file) in [
         (INSPECT, "inspect", "static-crossing.json"),
         (INSPECT, "inspect", "topology-broadphase.json"),
@@ -374,5 +400,140 @@ fn particle_native_sdk_cli_mcp_parity_and_budget_refusal() {
     let r = s.rpc(json!(4), "tools/call", json!({"name":NAME,"arguments":bad}));
     assert_eq!(r["result"]["isError"], true);
     assert_eq!(std::fs::read(path).unwrap(), before);
+    s.close();
+}
+
+#[cfg(feature = "mesh")]
+#[test]
+fn contact_sdk_cli_mcp_parity_and_refusal() {
+    let mut s = Server::new();
+    s.init("2025-11-25");
+    let l = s.rpc(json!(1), "tools/list", json!({}));
+    let tool = l["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == CONTACTS)
+        .unwrap();
+    assert_eq!(tool["annotations"]["readOnlyHint"], true);
+    assert_eq!(
+        tool["inputSchema"]["properties"]["schema_version"]["const"],
+        1
+    );
+
+    // Static VF parity
+    let static_path = fixture("contact-static-vf.json");
+    let static_raw = std::fs::read(&static_path).unwrap();
+    let static_args: Value = serde_json::from_slice(&static_raw).unwrap();
+    let static_cli = Command::new(env!("CARGO_BIN_EXE_dcc-compute"))
+        .args(["mesh", "contact"])
+        .arg(&static_path)
+        .output()
+        .unwrap();
+    assert!(static_cli.status.success());
+    let static_cli_out = String::from_utf8(static_cli.stdout).unwrap();
+    let static_cli_out = static_cli_out.trim_end();
+    let static_sdk = dcc_compute_mesh::contact::query_static_vf(
+        [0.25, 0.25, 0.0],
+        [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+        0.001,
+    )
+    .unwrap();
+    let static_expected = json!({"ok": true, "report": static_sdk}).to_string();
+    let static_mcp = s.rpc(
+        json!(2),
+        "tools/call",
+        json!({"name": CONTACTS, "arguments": static_args.clone()}),
+    );
+    assert_eq!(static_mcp["result"]["isError"], false);
+    assert_eq!(
+        static_mcp["result"]["content"][0]["text"].as_str().unwrap(),
+        static_cli_out
+    );
+    assert_eq!(
+        static_mcp["result"]["content"][0]["text"].as_str().unwrap(),
+        static_expected
+    );
+
+    // Swept VF parity
+    let swept_path = fixture("contact-swept-vf.json");
+    let swept_raw = std::fs::read(&swept_path).unwrap();
+    let swept_args: Value = serde_json::from_slice(&swept_raw).unwrap();
+    let swept_cli = Command::new(env!("CARGO_BIN_EXE_dcc-compute"))
+        .args(["mesh", "contact"])
+        .arg(&swept_path)
+        .output()
+        .unwrap();
+    assert!(swept_cli.status.success());
+    let swept_cli_out = String::from_utf8(swept_cli.stdout).unwrap();
+    let swept_cli_out = swept_cli_out.trim_end();
+    let swept_cfg = dcc_compute_mesh::contact::SweptConfig {
+        tolerance_m: 0.001,
+        time_resolution: 0.001,
+        max_evals: 4096,
+        max_findings: 100,
+    };
+    let swept_sdk = dcc_compute_mesh::contact::query_swept_vf(
+        [0.25, 0.25, 0.5],
+        [0.25, 0.25, -0.5],
+        [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+        [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+        &swept_cfg,
+    )
+    .unwrap();
+    let swept_expected = json!({"ok": true, "report": swept_sdk}).to_string();
+    let swept_mcp = s.rpc(
+        json!(3),
+        "tools/call",
+        json!({"name": CONTACTS, "arguments": swept_args}),
+    );
+    assert_eq!(swept_mcp["result"]["isError"], false);
+    assert_eq!(
+        swept_mcp["result"]["content"][0]["text"].as_str().unwrap(),
+        swept_cli_out
+    );
+    assert_eq!(
+        swept_mcp["result"]["content"][0]["text"].as_str().unwrap(),
+        swept_expected
+    );
+
+    // Negative: wrong schema_version
+    let mut bad_ver = static_args.clone();
+    bad_ver["schema_version"] = json!(99);
+    let r = s.rpc(
+        json!(4),
+        "tools/call",
+        json!({"name": CONTACTS, "arguments": bad_ver}),
+    );
+    assert_eq!(r["result"]["isError"], true);
+    assert_eq!(
+        r["result"]["structuredContent"]["error_code"],
+        "invalid_or_unsupported_input"
+    );
+
+    // Negative: unknown field
+    let mut bad_field = static_args.clone();
+    bad_field["file"] = json!("never-read.json");
+    let r = s.rpc(
+        json!(5),
+        "tools/call",
+        json!({"name": CONTACTS, "arguments": bad_field}),
+    );
+    assert_eq!(r["result"]["isError"], true);
+
+    // Negative: degenerate zero-area triangle
+    let mut degen = static_args;
+    degen["query"]["face"] = json!([[0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]]);
+    let r = s.rpc(
+        json!(6),
+        "tools/call",
+        json!({"name": CONTACTS, "arguments": degen}),
+    );
+    assert_eq!(r["result"]["isError"], true);
+    assert!(r["result"]["structuredContent"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("degenerate"));
+
     s.close();
 }

@@ -1,3 +1,5 @@
+#[cfg(feature = "mesh")]
+mod contact;
 mod mcp;
 fn main() {
     let args: Vec<_> = std::env::args().collect();
@@ -11,7 +13,7 @@ fn main() {
     let r = (|| -> Result<serde_json::Value, String> {
         if args.len() != 4 || !matches!(args[1].as_str(), "mesh" | "particles") {
             return Err(
-                "usage: dcc-compute mesh inspect|swept input.json OR dcc-compute particles neighbors input.json OR dcc-compute mcp-serve".into(),
+                "usage: dcc-compute mesh inspect|swept|contact input.json OR dcc-compute particles neighbors input.json OR dcc-compute mcp-serve".into(),
             );
         }
         #[allow(unused_variables)]
@@ -27,8 +29,13 @@ fn main() {
                 serde_json::from_str(&raw).map_err(|e| e.to_string())?,
             )?)
             .map_err(|e| e.to_string()),
+            #[cfg(feature = "mesh")]
+            ("mesh", "contact") => serde_json::to_value(contact::run(
+                serde_json::from_str(&raw).map_err(|e| e.to_string())?,
+            )?)
+            .map_err(|e| e.to_string()),
             #[cfg(not(feature = "mesh"))]
-            ("mesh", "inspect" | "swept") => {
+            ("mesh", "inspect" | "swept" | "contact") => {
                 Err("domain 'mesh' is not enabled in this build".into())
             }
             #[cfg(feature = "particles")]

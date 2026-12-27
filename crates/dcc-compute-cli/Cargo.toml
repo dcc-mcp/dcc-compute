@@ -12,10 +12,11 @@ path = "src/main.rs"
 
 [features]
 default = ["mesh", "particles"]
-mesh = ["dep:dcc-compute-mesh"]
+mesh = ["dep:dcc-compute-mesh", "dep:serde"]
 particles = ["dep:dcc-compute-particles"]
 
 [dependencies]
 dcc-compute-mesh = { path = "../dcc-compute-mesh", optional = true }
 dcc-compute-particles = { path = "../dcc-compute-particles", optional = true }
+serde = { workspace = true, optional = true }
 serde_json.workspace = true

@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "query": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "mode": { "const": "static_vf" },
+            "vertex": { "$ref": "#/$defs/vec3" },
+            "face": { "$ref": "#/$defs/triangle" },
+            "tolerance_m": { "type": "number", "exclusiveMinimum": 0 }
+          },
+          "required": ["mode", "vertex", "face", "tolerance_m"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "mode": { "const": "static_ee" },
+            "edge_a": { "$ref": "#/$defs/edge" },
+            "edge_b": { "$ref": "#/$defs/edge" },
+            "tolerance_m": { "type": "number", "exclusiveMinimum": 0 }
+          },
+          "required": ["mode", "edge_a", "edge_b", "tolerance_m"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "mode": { "const": "swept_vf" },
+            "vertex_start": { "$ref": "#/$defs/vec3" },
+            "vertex_end": { "$ref": "#/$defs/vec3" },
+            "face_start": { "$ref": "#/$defs/triangle" },
+            "face_end": { "$ref": "#/$defs/triangle" },
+            "config": { "$ref": "#/$defs/swept_config" }
+          },
+          "required": ["mode", "vertex_start", "vertex_end", "face_start", "face_end", "config"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "mode": { "const": "swept_ee" },
+            "edge_a_start": { "$ref": "#/$defs/edge" },
+            "edge_a_end": { "$ref": "#/$defs/edge" },
+            "edge_b_start": { "$ref": "#/$defs/edge" },
+            "edge_b_end": { "$ref": "#/$defs/edge" },
+            "config": { "$ref": "#/$defs/swept_config" }
+          },
+          "required": ["mode", "edge_a_start", "edge_a_end", "edge_b_start", "edge_b_end", "config"],
+          "additionalProperties": false
+        }
+      ]
+    }
+  },
+  "required": ["schema_version", "query"],
+  "additionalProperties": false,
+  "$defs": {
+    "vec3": {
+      "type": "array",
+      "items": { "type": "number" },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "triangle": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/vec3" },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "edge": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/vec3" },
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "swept_config": {
+      "type": "object",
+      "properties": {
+        "tolerance_m": { "type": "number", "exclusiveMinimum": 0 },
+        "time_resolution": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
+        "max_evals": { "type": "integer", "minimum": 1 },
+        "max_findings": { "type": "integer", "minimum": 0 }
+      },
+      "required": ["tolerance_m", "time_resolution", "max_evals", "max_findings"],
+      "additionalProperties": false
+    }
+  }
+}

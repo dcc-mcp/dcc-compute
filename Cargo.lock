@@ -8,6 +8,7 @@ version = "0.0.0"
 dependencies = [
  "dcc-compute-mesh",
  "dcc-compute-particles",
+ "serde",
  "serde_json",
 ]
 
