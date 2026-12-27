@@ -14,21 +14,33 @@ fn main() {
                 "usage: dcc-compute mesh inspect|swept input.json OR dcc-compute particles neighbors input.json OR dcc-compute mcp-serve".into(),
             );
         }
+        #[allow(unused_variables)]
         let raw = std::fs::read_to_string(&args[3]).map_err(|e| e.to_string())?;
         match (args[1].as_str(), args[2].as_str()) {
+            #[cfg(feature = "mesh")]
             ("mesh", "inspect") => serde_json::to_value(dcc_compute_mesh::inspect(
                 serde_json::from_str(&raw).map_err(|e| e.to_string())?,
             )?)
             .map_err(|e| e.to_string()),
+            #[cfg(feature = "mesh")]
             ("mesh", "swept") => serde_json::to_value(dcc_compute_mesh::sweep(
                 serde_json::from_str(&raw).map_err(|e| e.to_string())?,
             )?)
             .map_err(|e| e.to_string()),
+            #[cfg(not(feature = "mesh"))]
+            ("mesh", "inspect" | "swept") => {
+                Err("domain 'mesh' is not enabled in this build".into())
+            }
+            #[cfg(feature = "particles")]
             ("particles", "neighbors") => {
                 serde_json::to_value(dcc_compute_particles::inspect_neighbors(
                     serde_json::from_str(&raw).map_err(|e| e.to_string())?,
                 )?)
                 .map_err(|e| e.to_string())
+            }
+            #[cfg(not(feature = "particles"))]
+            ("particles", "neighbors") => {
+                Err("domain 'particles' is not enabled in this build".into())
             }
             _ => Err("unsupported operation".into()),
         }

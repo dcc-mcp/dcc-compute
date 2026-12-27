@@ -1,3 +1,4 @@
+#[cfg(all(feature = "mesh", feature = "particles"))]
 use dcc_compute_mesh::{Snapshot, SweepRequest};
 use serde_json::{json, Value};
 use std::{
@@ -7,6 +8,7 @@ use std::{
 };
 const INSPECT: &str = "compute_mesh_ops__inspect_quality";
 const SWEPT: &str = "compute_mesh_ops__inspect_swept_primitives";
+const NEIGHBORS: &str = "compute_particle_ops__inspect_neighbors";
 struct Server {
     child: Child,
     stdin: ChildStdin,
@@ -69,11 +71,13 @@ impl Server {
         );
     }
 }
+#[cfg(feature = "mesh")]
 fn fixture(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../examples/mesh")
         .join(name)
 }
+#[cfg(all(feature = "mesh", feature = "particles"))]
 fn cli(op: &str, p: &PathBuf) -> String {
     let r = Command::new(env!("CARGO_BIN_EXE_dcc-compute"))
         .args(["mesh", op])
@@ -83,6 +87,69 @@ fn cli(op: &str, p: &PathBuf) -> String {
     assert!(r.status.success());
     String::from_utf8(r.stdout).unwrap().trim_end().to_string()
 }
+#[test]
+fn feature_profile_catalogue_and_disabled_domain_refusal() {
+    let mut s = Server::new();
+    s.init("2025-11-25");
+    let l = s.rpc(json!(1), "tools/list", json!({}));
+    let tools = l["result"]["tools"].as_array().unwrap();
+    let expected_count = (if cfg!(feature = "mesh") { 2 } else { 0 })
+        + (if cfg!(feature = "particles") { 1 } else { 0 });
+    assert_eq!(tools.len(), expected_count);
+    let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert_eq!(names.contains(&INSPECT), cfg!(feature = "mesh"));
+    assert_eq!(names.contains(&SWEPT), cfg!(feature = "mesh"));
+    assert_eq!(names.contains(&NEIGHBORS), cfg!(feature = "particles"));
+
+    if !cfg!(feature = "mesh") {
+        let r = s.rpc(
+            json!(2),
+            "tools/call",
+            json!({"name": INSPECT, "arguments": {}}),
+        );
+        assert_eq!(r["error"]["code"], -32602);
+        assert!(r["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("not enabled"));
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/mesh/static-crossing.json");
+        let denied = Command::new(env!("CARGO_BIN_EXE_dcc-compute"))
+            .args(["mesh", "inspect"])
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert_eq!(denied.status.code(), Some(2));
+        let err: Value = serde_json::from_slice(&denied.stderr).unwrap();
+        assert_eq!(err["ok"], false);
+        assert!(err["message"].as_str().unwrap().contains("not enabled"));
+    }
+    if !cfg!(feature = "particles") {
+        let r = s.rpc(
+            json!(3),
+            "tools/call",
+            json!({"name": NEIGHBORS, "arguments": {}}),
+        );
+        assert_eq!(r["error"]["code"], -32602);
+        assert!(r["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("not enabled"));
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/particles/neighbor-query.json");
+        let denied = Command::new(env!("CARGO_BIN_EXE_dcc-compute"))
+            .args(["particles", "neighbors"])
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert_eq!(denied.status.code(), Some(2));
+        let err: Value = serde_json::from_slice(&denied.stderr).unwrap();
+        assert_eq!(err["ok"], false);
+        assert!(err["message"].as_str().unwrap().contains("not enabled"));
+    }
+    s.close();
+}
+#[cfg(all(feature = "mesh", feature = "particles"))]
 #[test]
 fn actual_stdio_three_way_parity() {
     let mut s = Server::new();
@@ -136,6 +203,7 @@ fn actual_stdio_three_way_parity() {
     }
     s.close();
 }
+#[cfg(feature = "mesh")]
 #[test]
 fn protocol_and_typed_negative_boundary() {
     let mut s = Server::new();
@@ -202,6 +270,7 @@ fn protocol_and_typed_negative_boundary() {
     assert_eq!(s.read()["error"]["code"], -32700);
     s.close();
 }
+#[cfg(feature = "mesh")]
 #[test]
 fn legacy_text_only_and_version_negotiation() {
     for requested in ["2025-03-26", "2024-11-05", "unsupported"] {
@@ -236,6 +305,7 @@ fn legacy_text_only_and_version_negotiation() {
     }
 }
 
+#[cfg(feature = "particles")]
 #[test]
 fn particle_native_sdk_cli_mcp_parity_and_budget_refusal() {
     const NAME: &str = "compute_particle_ops__inspect_neighbors";

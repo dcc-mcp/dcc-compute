@@ -1,3 +1,4 @@
+#![cfg(feature = "mesh")]
 use dcc_compute_mesh::{Check, Snapshot, SweepRequest};
 use serde_json::Value;
 use std::{path::PathBuf, process::Command};

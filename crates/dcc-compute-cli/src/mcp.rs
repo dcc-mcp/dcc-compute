@@ -10,18 +10,27 @@ const SWEPT: &str = "compute_mesh_ops__inspect_swept_primitives";
 const NEIGHBORS: &str = "compute_particle_ops__inspect_neighbors";
 
 fn tools() -> Value {
+    #[cfg(any(feature = "mesh", feature = "particles"))]
     let annotations = json!({"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false});
-    let inspect: Value =
-        serde_json::from_str(include_str!("../schemas/mesh-inspect.json")).expect("checked schema");
-    let swept: Value =
-        serde_json::from_str(include_str!("../schemas/mesh-swept.json")).expect("checked schema");
-    let neighbors: Value = serde_json::from_str(include_str!("../schemas/particle-neighbors.json"))
-        .expect("checked schema");
-    json!({"tools":[
-        {"name":INSPECT,"description":"Read-only host-neutral triangle surface quality reference. Inline schema-1 world snapshot; reports topology, normals, static surface contact, partial/uncertain results. No repair or solid penetration depth.","inputSchema":inspect,"annotations":annotations},
-        {"name":SWEPT,"description":"Read-only reference for explicitly supplied linear vertex-face and edge-edge intervals, thickness and revision IDs. Not full mesh CCD, certified exact predicates or physics.","inputSchema":swept,"annotations":annotations},
-        {"name":NEIGHBORS,"description":"Read-only exact-radius particle neighbors in world metres for explicit original IDs, bounded output. Fixed positions; not a fluid solver.","inputSchema":neighbors,"annotations":annotations}
-    ]})
+    #[allow(unused_mut)]
+    let mut list: Vec<Value> = Vec::new();
+    #[cfg(feature = "mesh")]
+    {
+        let inspect: Value = serde_json::from_str(include_str!("../schemas/mesh-inspect.json"))
+            .expect("checked schema");
+        let swept: Value = serde_json::from_str(include_str!("../schemas/mesh-swept.json"))
+            .expect("checked schema");
+        list.push(json!({"name":INSPECT,"description":"Read-only host-neutral triangle surface quality reference. Inline schema-1 world snapshot; reports topology, normals, static surface contact, partial/uncertain results. No repair or solid penetration depth.","inputSchema":inspect,"annotations":annotations}));
+        list.push(json!({"name":SWEPT,"description":"Read-only reference for explicitly supplied linear vertex-face and edge-edge intervals, thickness and revision IDs. Not full mesh CCD, certified exact predicates or physics.","inputSchema":swept,"annotations":annotations}));
+    }
+    #[cfg(feature = "particles")]
+    {
+        let neighbors: Value =
+            serde_json::from_str(include_str!("../schemas/particle-neighbors.json"))
+                .expect("checked schema");
+        list.push(json!({"name":NEIGHBORS,"description":"Read-only exact-radius particle neighbors in world metres for explicit original IDs, bounded output. Fixed positions; not a fluid solver.","inputSchema":neighbors,"annotations":annotations}));
+    }
+    json!({"tools": list})
 }
 
 fn result(id: Value, body: Value) -> Value {
@@ -31,17 +40,21 @@ fn error(id: Value, code: i64, message: &str) -> Value {
     json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
 }
 
+#[cfg(any(feature = "mesh", feature = "particles"))]
 fn call(name: &str, args: Value, structured: bool) -> Value {
     // Deserialization is the typed snapshot boundary, the same library as local CLI.
     let report: Result<Value, String> = match name {
+        #[cfg(feature = "mesh")]
         INSPECT => serde_json::from_value(args)
             .map_err(|e| e.to_string())
             .and_then(dcc_compute_mesh::inspect)
             .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string())),
+        #[cfg(feature = "mesh")]
         SWEPT => serde_json::from_value(args)
             .map_err(|e| e.to_string())
             .and_then(dcc_compute_mesh::sweep)
             .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string())),
+        #[cfg(feature = "particles")]
         NEIGHBORS => serde_json::from_value(args)
             .map_err(|e| e.to_string())
             .and_then(dcc_compute_particles::inspect_neighbors)
@@ -61,6 +74,24 @@ fn call(name: &str, args: Value, structured: bool) -> Value {
         response["structuredContent"] = body;
     }
     response
+}
+
+fn is_enabled_tool(name: &str) -> bool {
+    matches!(
+        name,
+        n if (cfg!(feature = "mesh") && (n == INSPECT || n == SWEPT))
+            || (cfg!(feature = "particles") && n == NEIGHBORS)
+    )
+}
+
+fn disabled_domain_message(name: &str) -> Option<&'static str> {
+    if !cfg!(feature = "mesh") && (name == INSPECT || name == SWEPT) {
+        Some("Tool domain 'mesh' is not enabled in this build")
+    } else if !cfg!(feature = "particles") && name == NEIGHBORS {
+        Some("Tool domain 'particles' is not enabled in this build")
+    } else {
+        None
+    }
 }
 
 #[derive(Default)]
@@ -148,8 +179,9 @@ impl Connection {
                 let Some(name) = params.get("name").and_then(Value::as_str) else {
                     return Some(error(id, -32602, "Tool name required"));
                 };
-                if name != INSPECT && name != SWEPT && name != NEIGHBORS {
-                    return Some(error(id, -32602, "Unknown tool"));
+                if !is_enabled_tool(name) {
+                    let message = disabled_domain_message(name).unwrap_or("Unknown tool");
+                    return Some(error(id, -32602, message));
                 }
                 if params
                     .keys()
@@ -157,11 +189,16 @@ impl Connection {
                 {
                     return Some(error(id, -32602, "Unsupported tool-call parameters"));
                 }
-                let Some(args) = params.get("arguments").filter(|x| x.is_object()) else {
-                    return Some(error(id, -32602, "Tool arguments object required"));
-                };
-                let structured = matches!(self.protocol, Some("2025-11-25" | "2025-06-18"));
-                result(id, call(name, args.clone(), structured))
+                #[cfg(any(feature = "mesh", feature = "particles"))]
+                {
+                    let Some(args) = params.get("arguments").filter(|x| x.is_object()) else {
+                        return Some(error(id, -32602, "Tool arguments object required"));
+                    };
+                    let structured = matches!(self.protocol, Some("2025-11-25" | "2025-06-18"));
+                    result(id, call(name, args.clone(), structured))
+                }
+                #[cfg(not(any(feature = "mesh", feature = "particles")))]
+                unreachable!("no tools enabled")
             }
             _ => error(id, -32601, "Method not found"),
         };
