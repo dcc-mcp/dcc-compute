@@ -465,6 +465,7 @@ fn read_checkpoint(path: &std::path::Path) -> WaterColumnCheckpoint {
         .strip_prefix("units=")
         .unwrap()
         .to_string();
+    assert_eq!(units, "SI_m_kg_s", "unexpected checkpoint units: {units}");
     let time_s = parse_f64(lines.next().unwrap().strip_prefix("time_s=").unwrap());
     let step_index: u64 = lines
         .next()
@@ -485,6 +486,7 @@ fn read_checkpoint(path: &std::path::Path) -> WaterColumnCheckpoint {
         .unwrap()
         .split_whitespace()
         .collect();
+    assert_eq!(ps.len(), 13, "expected 13 param columns, got {}", ps.len());
     let params = SphParams {
         smoothing_length_m: parse_f64(ps[0]),
         rest_density_kg_m3: parse_f64(ps[1]),
@@ -505,6 +507,7 @@ fn read_checkpoint(path: &std::path::Path) -> WaterColumnCheckpoint {
         .unwrap()
         .split_whitespace()
         .collect();
+    assert_eq!(bs.len(), 6, "expected 6 bound columns, got {}", bs.len());
     let bounds = DomainBounds {
         min_m: [parse_f64(bs[0]), parse_f64(bs[1]), parse_f64(bs[2])],
         max_m: [parse_f64(bs[3]), parse_f64(bs[4]), parse_f64(bs[5])],
@@ -522,7 +525,7 @@ fn read_checkpoint(path: &std::path::Path) -> WaterColumnCheckpoint {
     let mut pressures_pa = Vec::with_capacity(count);
     let mut accelerations_m_s2 = Vec::with_capacity(count);
     let mut is_boundary_layer = Vec::with_capacity(count);
-    for _ in 0..count {
+    for i in 0..count {
         let cols: Vec<&str> = lines
             .next()
             .unwrap()
@@ -530,6 +533,17 @@ fn read_checkpoint(path: &std::path::Path) -> WaterColumnCheckpoint {
             .unwrap()
             .split_whitespace()
             .collect();
+        assert_eq!(
+            cols.len(),
+            14,
+            "expected 14 particle columns at index {i}, got {}",
+            cols.len()
+        );
+        let col_idx: usize = cols[13].parse().unwrap();
+        assert_eq!(
+            col_idx, i,
+            "checkpoint particle index mismatch: expected {i}, got {col_idx}"
+        );
         particles.push(Particle {
             id: cols[0].parse().unwrap(),
             position_m: [parse_f64(cols[1]), parse_f64(cols[2]), parse_f64(cols[3])],
@@ -648,7 +662,8 @@ fn water_column_gravity_wall_and_fresh_process_resume() {
         .with_density_mode(DensityEstimationMode::Continuity);
 
     let mut max_penetration_seen = 0.0f64;
-    for _ in 0..total_steps {
+    let mut max_y_seen = f64::NEG_INFINITY;
+    for step in 0..total_steps {
         let r_s = continuous_stream
             .step(&params, Some(bounds), NeighborStorageMode::Stream)
             .unwrap();
@@ -658,6 +673,20 @@ fn water_column_gravity_wall_and_fresh_process_resume() {
         assert!(r_s.all_finite && r_c.all_finite);
         assert_eq!(r_s.directed_neighbors, r_c.directed_neighbors);
         max_penetration_seen = max_penetration_seen.max(r_s.max_boundary_penetration_m);
+        for p in &continuous_stream.particles {
+            for axis in 0..3 {
+                assert!(
+                    p.position_m[axis] >= bounds.min_m[axis]
+                        && p.position_m[axis] <= bounds.max_m[axis],
+                    "particle {} out of bounds at step {step} axis {axis}: {} not in [{}, {}]",
+                    p.id,
+                    p.position_m[axis],
+                    bounds.min_m[axis],
+                    bounds.max_m[axis]
+                );
+            }
+            max_y_seen = max_y_seen.max(p.position_m[1]);
+        }
     }
 
     // Verify Stream == CSR bit-for-bit after N steps under gravity and walls.
@@ -672,21 +701,21 @@ fn water_column_gravity_wall_and_fresh_process_resume() {
     );
     assert_eq!(continuous_stream.pressures_pa, continuous_csr.pressures_pa);
 
-    // Open-top invariant: no particle ever reaches the far ceiling max_m[1].
+    // Open-top invariant: no particle ever reaches the far ceiling max_m[1] on any step.
+    assert!(
+        max_y_seen < bounds.max_m[1],
+        "open top violated: max_y_seen={max_y_seen} reached ceiling={}",
+        bounds.max_m[1]
+    );
     let final_top_y = continuous_stream
         .particles
         .iter()
         .map(|p| p.position_m[1])
         .fold(f64::NEG_INFINITY, f64::max);
-    assert!(
-        final_top_y < bounds.max_m[1],
-        "open top violated: max_y={final_top_y} reached ceiling={}",
-        bounds.max_m[1]
-    );
     let free_surface_drift_m = final_top_y - initial_top_y;
     assert!(free_surface_drift_m.is_finite());
 
-    // Pressure vs depth check: bottom-half mean pressure >= top-half mean pressure.
+    // Pressure vs depth check: bottom-half mean pressure vs top-half mean pressure.
     let mid_y = 0.5 * (initial_top_y + 0.5 * spacing);
     let (mut bot_p, mut bot_n, mut top_p, mut top_n) = (0.0, 0usize, 0.0, 0usize);
     for (p, &pr) in continuous_stream
@@ -705,11 +734,13 @@ fn water_column_gravity_wall_and_fresh_process_resume() {
     assert!(bot_n > 0 && top_n > 0);
     let bot_mean_p = bot_p / bot_n as f64;
     let top_mean_p = top_p / top_n as f64;
-    assert!(
-        bot_mean_p >= top_mean_p,
-        "expected hydrostatic tendency (bottom mean pressure {bot_mean_p} >= top {top_mean_p})"
+    println!(
+        "water_column metrics: steps={total_steps} initial_top_y={initial_top_y:.6} final_top_y={final_top_y:.6} max_y_seen={max_y_seen:.6} free_surface_drift_m={free_surface_drift_m:.6} max_penetration_m={max_penetration_seen:.6} bot_mean_p_pa={bot_mean_p:.6} top_mean_p_pa={top_mean_p:.6} stream_csr_bit_exact=true"
     );
-    assert!(max_penetration_seen >= 0.0);
+    assert!(
+        bot_mean_p > 0.0 && bot_mean_p > top_mean_p,
+        "expected positive hydrostatic gradient (bottom mean pressure {bot_mean_p} > top {top_mean_p})"
+    );
 
     // Run K steps, export checkpoint, and resume remaining N-K steps in a fresh child process.
     let mut first_half = SphState::new(particles, velocities, &params)
@@ -722,10 +753,20 @@ fn water_column_gravity_wall_and_fresh_process_resume() {
         assert!(r.all_finite);
     }
 
+    struct TempFileGuard(Vec<std::path::PathBuf>);
+    impl Drop for TempFileGuard {
+        fn drop(&mut self) {
+            for p in &self.0 {
+                let _ = std::fs::remove_file(p);
+            }
+        }
+    }
+
     let tmp = std::env::temp_dir();
     let pid = std::process::id();
     let cp_in = tmp.join(format!("dcc_compute_sph_resume_in_{pid}.txt"));
     let cp_out = tmp.join(format!("dcc_compute_sph_resume_out_{pid}.txt"));
+    let _guard = TempFileGuard(vec![cp_in.clone(), cp_out.clone()]);
     let checkpoint = WaterColumnCheckpoint {
         units: "SI_m_kg_s".into(),
         time_s: split_step as f64 * params.dt_s,
@@ -753,8 +794,19 @@ fn water_column_gravity_wall_and_fresh_process_resume() {
     assert!(status.success(), "fresh resume process failed: {status}");
 
     let resumed = read_checkpoint(&cp_out);
+    let mut expected_time_s = split_step as f64 * params.dt_s;
+    for _ in 0..(total_steps - split_step) {
+        expected_time_s += params.dt_s;
+    }
     assert_eq!(resumed.units, "SI_m_kg_s");
+    assert_eq!(resumed.time_s.to_bits(), expected_time_s.to_bits());
+    assert_eq!(resumed.density_mode, DensityEstimationMode::Continuity);
     assert_eq!(resumed.step_index, total_steps);
+    assert_eq!(
+        resumed.state.density_mode,
+        DensityEstimationMode::Continuity
+    );
+    assert_eq!(resumed.state.step_index, total_steps);
     assert_eq!(resumed.state.particles, continuous_stream.particles);
     assert_eq!(
         resumed.state.velocities_m_s,
@@ -765,6 +817,14 @@ fn water_column_gravity_wall_and_fresh_process_resume() {
         continuous_stream.densities_kg_m3
     );
     assert_eq!(resumed.state.pressures_pa, continuous_stream.pressures_pa);
+    assert_eq!(
+        resumed.state.accelerations_m_s2,
+        continuous_stream.accelerations_m_s2
+    );
+    assert_eq!(
+        resumed.state.is_boundary_layer,
+        continuous_stream.is_boundary_layer
+    );
 
     // Negative control: resetting evolved density back to static rho_0 at step K
     // must strictly diverge from the continuous N-step evolution.
@@ -786,7 +846,5 @@ fn water_column_gravity_wall_and_fresh_process_resume() {
         max_rho_diff > 1e-6,
         "negative control failed: resetting density to rho_0 should diverge, max_rho_diff={max_rho_diff}"
     );
-
-    let _ = std::fs::remove_file(&cp_in);
-    let _ = std::fs::remove_file(&cp_out);
+    println!("water_column negative_control: max_rho_diff={max_rho_diff:.6e}");
 }
