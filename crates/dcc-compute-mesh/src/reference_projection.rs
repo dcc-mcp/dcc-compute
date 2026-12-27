@@ -32,7 +32,7 @@ pub struct Camera {
 
 /// Binary pixel mask specification in image coordinates (`[0, width) x [0, height)`).
 #[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum MaskSpec {
     /// Inclusive-min, exclusive-max axis-aligned boxes `[x0, y0, x1, y1]`.
     Bboxes { boxes: Vec<[u32; 4]> },
@@ -243,6 +243,19 @@ fn validate_camera(cam: &Camera) -> Result<(), String> {
     }
     if len(cam.right) <= 1e-12 || len(cam.up) <= 1e-12 || len(cam.forward) <= 1e-12 {
         return Err("camera axes must be non-zero".into());
+    }
+    const EPS: f64 = 1e-3;
+    if (len(cam.right) - 1.0).abs() > EPS
+        || (len(cam.up) - 1.0).abs() > EPS
+        || (len(cam.forward) - 1.0).abs() > EPS
+    {
+        return Err("camera axes must be unit-length".into());
+    }
+    if dot(cam.right, cam.up).abs() > EPS
+        || dot(cam.right, cam.forward).abs() > EPS
+        || dot(cam.up, cam.forward).abs() > EPS
+    {
+        return Err("camera axes must be orthogonal".into());
     }
     Ok(())
 }
@@ -918,7 +931,7 @@ mod tests {
             vertices: [[-1.0, -1.0, 1.0], [-1.0, 1.0, 1.0], [10.0, 0.0, 10.0]],
             is_backface: Some(false),
         };
-        let mut flat = quad_faces(-2.0, -2.0, 2.0, 2.0, "flat-a", "flat-b");
+        let mut flat = quad_faces(-12.0, -12.0, 12.0, 12.0, "flat-a", "flat-b");
         for f in &mut flat {
             for v in &mut f.vertices {
                 v[2] = 3.0;
@@ -928,6 +941,8 @@ mod tests {
         let mut faces = vec![slanted];
         faces.extend(flat);
 
+        // Mask out every pixel except the center pixel (50, 50) so the assertion
+        // verifies occlusion resolution strictly at the center pixel.
         let inp = ReferenceProjectionInput {
             schema_version: 1,
             revision: "rev-persp".into(),
@@ -938,10 +953,15 @@ mod tests {
             scale_known: true,
             camera_calibrated: true,
             expected_calibration_id: Some("cam-persp".into()),
-            reference_mask: MaskSpec::Bboxes {
-                boxes: vec![[50, 50, 51, 51]],
-            },
-            occluded_mask: None,
+            reference_mask: MaskSpec::Bboxes { boxes: Vec::new() },
+            occluded_mask: Some(MaskSpec::Bboxes {
+                boxes: vec![
+                    [0, 0, 100, 50],
+                    [0, 51, 100, 100],
+                    [0, 50, 50, 51],
+                    [51, 50, 100, 51],
+                ],
+            }),
             candidate_appearance_id: None,
             reference_appearance_id: None,
             landmarks: Vec::new(),
@@ -951,7 +971,8 @@ mod tests {
             mismatch_iou_threshold: 0.05,
         };
         let r = project_reference(inp).unwrap();
-        // Slanted face wins over flat face at center (extra pixels near center are attributed to "slanted").
-        assert!(r.extra.face_ids.contains(&"slanted".to_string()));
+        // Slanted face must win over flat face at the center pixel (50, 50).
+        assert_eq!(r.extra.pixel_count, 1);
+        assert_eq!(r.extra.face_ids, vec!["slanted".to_string()]);
     }
 }
