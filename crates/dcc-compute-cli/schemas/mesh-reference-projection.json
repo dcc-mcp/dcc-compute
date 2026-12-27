@@ -1,0 +1,151 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema_version": { "type": "integer", "const": 1 },
+    "revision": { "type": "string", "minLength": 1 },
+    "unit": { "enum": ["meters", "centimeters", "millimeters"] },
+    "image_width": { "type": "integer", "minimum": 1 },
+    "image_height": { "type": "integer", "minimum": 1 },
+    "camera": {
+      "oneOf": [
+        { "type": "null" },
+        { "$ref": "#/$defs/camera" }
+      ]
+    },
+    "scale_known": { "type": "boolean" },
+    "camera_calibrated": { "type": "boolean" },
+    "expected_calibration_id": { "type": ["string", "null"] },
+    "reference_mask": { "$ref": "#/$defs/mask_spec" },
+    "occluded_mask": {
+      "oneOf": [
+        { "type": "null" },
+        { "$ref": "#/$defs/mask_spec" }
+      ]
+    },
+    "candidate_appearance_id": { "type": ["string", "null"] },
+    "reference_appearance_id": { "type": ["string", "null"] },
+    "landmarks": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/landmark" }
+    },
+    "candidate_faces": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/projected_face" }
+    },
+    "assumptions": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "provenance": { "type": ["string", "null"] },
+    "mismatch_iou_threshold": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    }
+  },
+  "required": [
+    "schema_version",
+    "revision",
+    "unit",
+    "image_width",
+    "image_height",
+    "reference_mask",
+    "candidate_faces"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "vec2": {
+      "type": "array",
+      "items": { "type": "number" },
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "vec3": {
+      "type": "array",
+      "items": { "type": "number" },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "camera": {
+      "type": "object",
+      "properties": {
+        "focal_px": { "$ref": "#/$defs/vec2" },
+        "principal_px": { "$ref": "#/$defs/vec2" },
+        "position": { "$ref": "#/$defs/vec3" },
+        "right": { "$ref": "#/$defs/vec3" },
+        "up": { "$ref": "#/$defs/vec3" },
+        "forward": { "$ref": "#/$defs/vec3" },
+        "calibration_id": { "type": ["string", "null"] }
+      },
+      "required": ["focal_px", "principal_px", "position", "right", "up", "forward"],
+      "additionalProperties": false
+    },
+    "mask_spec": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": { "const": "bboxes" },
+            "boxes": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": { "type": "integer", "minimum": 0 },
+                "minItems": 4,
+                "maxItems": 4
+              }
+            }
+          },
+          "required": ["kind", "boxes"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": { "const": "binary" },
+            "values": {
+              "type": "array",
+              "items": { "type": "integer", "minimum": 0, "maximum": 255 }
+            }
+          },
+          "required": ["kind", "values"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "landmark": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "position_px": { "$ref": "#/$defs/vec2" },
+        "world_position": {
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/vec3" }
+          ]
+        },
+        "visibility": { "enum": ["visible", "occluded", "hidden", "unknown"] }
+      },
+      "required": ["id", "position_px", "visibility"],
+      "additionalProperties": false
+    },
+    "projected_face": {
+      "type": "object",
+      "properties": {
+        "object_id": { "type": "string", "minLength": 1 },
+        "face_id": { "type": "string", "minLength": 1 },
+        "component_id": { "type": ["string", "null"] },
+        "vertices": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/vec3" },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "is_backface": { "type": ["boolean", "null"] }
+      },
+      "required": ["object_id", "face_id", "vertices"],
+      "additionalProperties": false
+    }
+  }
+}
