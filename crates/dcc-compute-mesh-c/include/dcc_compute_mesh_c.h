@@ -14,6 +14,14 @@ extern "C" {
 /** Hard upper bound on input byte span length (16 MiB). */
 #define DCC_COMPUTE_MESH_C_MAX_INPUT_BYTES (16u * 1024u * 1024u)
 
+/** Hard upper bound on any single identifier string in UTF-8 bytes. */
+#define DCC_COMPUTE_MESH_C_MAX_ID_BYTES 256u
+
+/** Hard upper bounds on snapshot counts to prevent report amplification. */
+#define DCC_COMPUTE_MESH_C_MAX_OBJECTS 4096u
+#define DCC_COMPUTE_MESH_C_MAX_VERTICES 100000u
+#define DCC_COMPUTE_MESH_C_MAX_FACES 100000u
+
 /** Explicit, stable status codes returned by dcc_compute_mesh_c_inspect_json. */
 typedef enum DccComputeMeshCStatus {
     DCC_COMPUTE_MESH_C_OK = 0,

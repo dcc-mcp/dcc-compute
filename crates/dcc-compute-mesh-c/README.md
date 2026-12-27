@@ -15,6 +15,11 @@ Experimental versioned C ABI slice for `dcc_compute_mesh::inspect` only.
 - Header: `include/dcc_compute_mesh_c.h` (C99/C11 and C++17 `extern "C"` compatible).
 - ABI version: query `dcc_compute_mesh_c_abi_version()` and pass it to `dcc_compute_mesh_c_inspect_json`. Currently `1`.
 - Maximum input bytes: query `dcc_compute_mesh_c_max_input_bytes()`. Currently `16 * 1024 * 1024` (16 MiB).
+- Anti-amplification snapshot bounds (checked before calling `dcc_compute_mesh::inspect`, returning `DCC_COMPUTE_MESH_C_ERR_INPUT_TOO_LARGE` when exceeded):
+  - `DCC_COMPUTE_MESH_C_MAX_ID_BYTES = 256` UTF-8 bytes per `revision`, `object.id`, `vertex.id`, `face.id`, or `face.component_id`.
+  - `DCC_COMPUTE_MESH_C_MAX_OBJECTS = 4096`.
+  - `DCC_COMPUTE_MESH_C_MAX_VERTICES = 100000` (total across all objects).
+  - `DCC_COMPUTE_MESH_C_MAX_FACES = 100000` (total across all objects).
 - Output buffers are **not** guaranteed to be NUL-terminated; read `buf.len` bytes from `buf.data`.
 - Release every populated buffer with `dcc_compute_mesh_c_buffer_free(&buf)`. Calling it with `NULL`, a zeroed struct, or an already-freed struct is a safe no-op.
 

@@ -25,10 +25,17 @@ static int fail(const char *msg) {
 }
 
 static unsigned char *read_file_all(const char *path, size_t *out_len) {
-    FILE *fp = fopen(path, "rb");
+    FILE *fp = NULL;
+#ifdef _WIN32
+    if (fopen_s(&fp, path, "rb") != 0 || !fp) {
+        return NULL;
+    }
+#else
+    fp = fopen(path, "rb");
     if (!fp) {
         return NULL;
     }
+#endif
     if (fseek(fp, 0, SEEK_END) != 0) {
         fclose(fp);
         return NULL;

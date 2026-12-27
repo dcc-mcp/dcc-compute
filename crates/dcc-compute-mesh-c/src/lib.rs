@@ -16,6 +16,15 @@ pub const DCC_COMPUTE_MESH_C_ABI_VERSION: u32 = 1;
 
 /// Hard upper bound on input byte span length accepted by `dcc_compute_mesh_c_inspect_json`.
 pub const DCC_COMPUTE_MESH_C_MAX_INPUT_BYTES: usize = 16 * 1024 * 1024;
+/// Hard upper bound on any single identifier string (`revision`, object/vertex/face/component ID)
+/// in UTF-8 bytes to prevent output amplification when `inspect` clones IDs into reports.
+pub const DCC_COMPUTE_MESH_C_MAX_ID_BYTES: usize = 256;
+/// Hard upper bound on object count accepted by the C ABI wrapper.
+pub const DCC_COMPUTE_MESH_C_MAX_OBJECTS: usize = 4_096;
+/// Hard upper bound on total vertex count across all objects.
+pub const DCC_COMPUTE_MESH_C_MAX_VERTICES: usize = 100_000;
+/// Hard upper bound on total face count across all objects.
+pub const DCC_COMPUTE_MESH_C_MAX_FACES: usize = 100_000;
 
 /// Success status code.
 pub const DCC_COMPUTE_MESH_C_OK: i32 = 0;
@@ -96,6 +105,66 @@ fn status_error_code(status: i32) -> &'static str {
     }
 }
 
+fn validate_snapshot_bounds(snapshot: &Snapshot) -> Result<(), (i32, String)> {
+    let check_id = |label: &str, value: &str| -> Result<(), (i32, String)> {
+        if value.len() > DCC_COMPUTE_MESH_C_MAX_ID_BYTES {
+            return Err((
+                DCC_COMPUTE_MESH_C_ERR_INPUT_TOO_LARGE,
+                format!(
+                    "{label} length {} exceeds maximum {DCC_COMPUTE_MESH_C_MAX_ID_BYTES} bytes",
+                    value.len()
+                ),
+            ));
+        }
+        Ok(())
+    };
+
+    check_id("revision", &snapshot.revision)?;
+    if snapshot.objects.len() > DCC_COMPUTE_MESH_C_MAX_OBJECTS {
+        return Err((
+            DCC_COMPUTE_MESH_C_ERR_INPUT_TOO_LARGE,
+            format!(
+                "object count {} exceeds maximum {DCC_COMPUTE_MESH_C_MAX_OBJECTS}",
+                snapshot.objects.len()
+            ),
+        ));
+    }
+
+    let mut total_vertices = 0usize;
+    let mut total_faces = 0usize;
+    for object in &snapshot.objects {
+        check_id("object id", &object.id)?;
+        total_vertices = total_vertices
+            .checked_add(object.vertices.len())
+            .filter(|&n| n <= DCC_COMPUTE_MESH_C_MAX_VERTICES)
+            .ok_or_else(|| {
+                (
+                    DCC_COMPUTE_MESH_C_ERR_INPUT_TOO_LARGE,
+                    format!("total vertex count exceeds maximum {DCC_COMPUTE_MESH_C_MAX_VERTICES}"),
+                )
+            })?;
+        total_faces = total_faces
+            .checked_add(object.faces.len())
+            .filter(|&n| n <= DCC_COMPUTE_MESH_C_MAX_FACES)
+            .ok_or_else(|| {
+                (
+                    DCC_COMPUTE_MESH_C_ERR_INPUT_TOO_LARGE,
+                    format!("total face count exceeds maximum {DCC_COMPUTE_MESH_C_MAX_FACES}"),
+                )
+            })?;
+        for vertex in &object.vertices {
+            check_id("vertex id", &vertex.id)?;
+        }
+        for face in &object.faces {
+            check_id("face id", &face.id)?;
+            if let Some(ref component_id) = face.component_id {
+                check_id("component_id", component_id)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn run_inspect(
     expected_abi_version: u32,
     input_ptr: *const u8,
@@ -137,6 +206,7 @@ fn run_inspect(
         .map_err(|e| (DCC_COMPUTE_MESH_C_ERR_INVALID_UTF8, e.to_string()))?;
     let snapshot: Snapshot = serde_json::from_str(text)
         .map_err(|e| (DCC_COMPUTE_MESH_C_ERR_INVALID_JSON, e.to_string()))?;
+    validate_snapshot_bounds(&snapshot)?;
     let report = inspect(snapshot).map_err(|e| (DCC_COMPUTE_MESH_C_ERR_INVALID_INPUT, e))?;
     serde_json::to_vec(&json!({ "ok": true, "report": report }))
         .map_err(|e| (DCC_COMPUTE_MESH_C_ERR_SERIALIZE, e.to_string()))
