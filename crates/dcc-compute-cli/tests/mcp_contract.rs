@@ -91,7 +91,7 @@ fn actual_stdio_three_way_parity() {
     assert_eq!(r["result"]["serverInfo"]["name"], "dcc-compute");
     let l = s.rpc(json!(1), "tools/list", json!({}));
     let tools = l["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 2);
+    assert_eq!(tools.len(), 3);
     for (name, op, file) in [
         (INSPECT, "inspect", "static-crossing.json"),
         (INSPECT, "inspect", "topology-broadphase.json"),
@@ -234,4 +234,75 @@ fn legacy_text_only_and_version_negotiation() {
         }
         s.close();
     }
+}
+
+#[test]
+fn particle_native_sdk_cli_mcp_parity_and_budget_refusal() {
+    const NAME: &str = "compute_particle_ops__inspect_neighbors";
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/particles/neighbor-query.json");
+    let before = std::fs::read(&path).unwrap();
+    let args: Value = serde_json::from_slice(&before).unwrap();
+    let report =
+        dcc_compute_particles::inspect_neighbors(serde_json::from_value(args.clone()).unwrap())
+            .unwrap();
+    let expected = json!({"ok":true,"report":serde_json::to_value(report).unwrap()});
+    let actual = Command::new(env!("CARGO_BIN_EXE_dcc-compute"))
+        .args(["particles", "neighbors"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(actual.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&actual.stdout).unwrap(),
+        expected
+    );
+    let mut s = Server::new();
+    s.init("2025-11-25");
+    let l = s.rpc(json!(1), "tools/list", json!({}));
+    let tool = l["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == NAME)
+        .unwrap();
+    assert_eq!(tool["annotations"]["readOnlyHint"], true);
+    let r = s.rpc(
+        json!(2),
+        "tools/call",
+        json!({"name":NAME,"arguments":args.clone()}),
+    );
+    assert_eq!(r["result"]["isError"], false);
+    assert_eq!(r["result"]["structuredContent"], expected);
+    assert_eq!(
+        r["result"]["content"][0]["text"].as_str().unwrap(),
+        String::from_utf8(actual.stdout).unwrap().trim_end()
+    );
+    let mut bad = args.clone();
+    bad["max_output_neighbors"] = json!(1);
+    let r = s.rpc(json!(3), "tools/call", json!({"name":NAME,"arguments":bad}));
+    assert_eq!(r["result"]["isError"], true);
+    assert_eq!(r["result"]["structuredContent"]["ok"], false);
+    assert!(r["result"]["structuredContent"].get("report").is_none());
+    let bad_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/particles/budget-reject.json");
+    let bad_before = std::fs::read(&bad_path).unwrap();
+    let denied = Command::new(env!("CARGO_BIN_EXE_dcc-compute"))
+        .args(["particles", "neighbors"])
+        .arg(&bad_path)
+        .output()
+        .unwrap();
+    assert_eq!(denied.status.code(), Some(2));
+    assert!(denied.stdout.is_empty());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&denied.stderr).unwrap(),
+        r["result"]["structuredContent"]
+    );
+    assert_eq!(std::fs::read(bad_path).unwrap(), bad_before);
+    let mut bad = args;
+    bad["query_ids"] = json!([999999]);
+    let r = s.rpc(json!(4), "tools/call", json!({"name":NAME,"arguments":bad}));
+    assert_eq!(r["result"]["isError"], true);
+    assert_eq!(std::fs::read(path).unwrap(), before);
+    s.close();
 }
