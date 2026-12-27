@@ -94,13 +94,17 @@ fn feature_profile_catalogue_and_disabled_domain_refusal() {
     s.init("2025-11-25");
     let l = s.rpc(json!(1), "tools/list", json!({}));
     let tools = l["result"]["tools"].as_array().unwrap();
-    let expected_count = (if cfg!(feature = "mesh") { 3 } else { 0 })
+    let expected_count = (if cfg!(feature = "mesh") { 4 } else { 0 })
         + (if cfg!(feature = "particles") { 1 } else { 0 });
     assert_eq!(tools.len(), expected_count);
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
     assert_eq!(names.contains(&INSPECT), cfg!(feature = "mesh"));
     assert_eq!(names.contains(&SWEPT), cfg!(feature = "mesh"));
     assert_eq!(names.contains(&CONTACTS), cfg!(feature = "mesh"));
+    assert_eq!(
+        names.contains(&"compute_mesh_ops__project_reference"),
+        cfg!(feature = "mesh")
+    );
     assert_eq!(names.contains(&NEIGHBORS), cfg!(feature = "particles"));
 
     if !cfg!(feature = "mesh") {
@@ -184,7 +188,7 @@ fn actual_stdio_three_way_parity() {
     assert_eq!(r["result"]["serverInfo"]["name"], "dcc-compute");
     let l = s.rpc(json!(1), "tools/list", json!({}));
     let tools = l["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 4);
+    assert_eq!(tools.len(), 5);
     for (name, op, file) in [
         (INSPECT, "inspect", "static-crossing.json"),
         (INSPECT, "inspect", "topology-broadphase.json"),
