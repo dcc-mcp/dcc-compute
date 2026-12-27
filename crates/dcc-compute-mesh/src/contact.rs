@@ -117,6 +117,7 @@ pub struct ContactReport {
     pub unit: crate::Unit,
     pub tolerance_m: f64,
     pub pairs_checked: usize,
+    pub expected_adjacency_count: usize,
     pub total_findings: usize,
     pub truncated: bool,
     pub findings: Vec<ContactFinding>,
@@ -139,7 +140,8 @@ fn validate_tri(t: Tri, eps: f64) -> Result<(), String> {
         return Err("non-finite vertex coordinate in triangle".into());
     }
     let n = cross(sub(t[1], t[0]), sub(t[2], t[0]));
-    if len(n) <= eps * eps {
+    let min_area = (eps * eps).min(1e-12);
+    if len(n) <= min_area {
         return Err("degenerate zero-area triangle is unsupported".into());
     }
     Ok(())
@@ -149,8 +151,52 @@ fn validate_edge(e: [V; 2], eps: f64) -> Result<(), String> {
     if e.iter().any(|&p| !finite(p)) {
         return Err("non-finite vertex coordinate in edge".into());
     }
-    if len(sub(e[1], e[0])) <= eps * eps {
+    let min_len = eps.min(1e-6) * 1e-6;
+    if len(sub(e[1], e[0])) <= min_len {
         return Err("degenerate zero-length edge is unsupported".into());
+    }
+    Ok(())
+}
+
+fn validate_snapshot(s: &Snapshot) -> Result<(), String> {
+    if s.schema_version != 1 {
+        return Err("unsupported snapshot schema_version (expected 1)".into());
+    }
+    if s.revision.trim().is_empty() {
+        return Err("snapshot revision must be non-empty".into());
+    }
+    let mut obj_ids = BTreeSet::new();
+    for o in &s.objects {
+        if o.id.trim().is_empty() || !obj_ids.insert(o.id.as_str()) {
+            return Err("snapshot object id must be non-empty and unique".into());
+        }
+        if !o.transform_determinant.is_finite() || o.transform_determinant == 0.0 {
+            return Err("snapshot object transform_determinant must be finite and non-zero".into());
+        }
+        let mut vert_ids = BTreeSet::new();
+        for v in &o.vertices {
+            if v.id.trim().is_empty() || !vert_ids.insert(v.id.as_str()) {
+                return Err("snapshot vertex id must be non-empty and unique".into());
+            }
+            if !finite(v.position) {
+                return Err("non-finite vertex coordinate in snapshot".into());
+            }
+        }
+        let mut face_ids = BTreeSet::new();
+        for f in &o.faces {
+            if f.id.trim().is_empty() || !face_ids.insert(f.id.as_str()) {
+                return Err("snapshot face id must be non-empty and unique".into());
+            }
+            if f.vertices.iter().any(|&vi| vi >= o.vertices.len()) {
+                return Err("invalid face vertex index in snapshot".into());
+            }
+            if f.vertices[0] == f.vertices[1]
+                || f.vertices[1] == f.vertices[2]
+                || f.vertices[0] == f.vertices[2]
+            {
+                return Err("degenerate face with repeated vertex index in snapshot".into());
+            }
+        }
     }
     Ok(())
 }
@@ -279,7 +325,8 @@ where
         }
         let half_dt = 0.5 * (t1 - t0);
         let lower_bound = dm - lipschitz * half_dt;
-        if lower_bound > eps {
+        let fp_margin = eps * 1e-12;
+        if lower_bound > eps + fp_margin {
             // Guaranteed strictly separated on the entire [t0, t1] interval.
             continue;
         }
@@ -354,6 +401,71 @@ fn classify_swept(
     }
 }
 
+fn point_in_tri_barycentric(p: V, [a, b, c]: Tri, tol: f64) -> bool {
+    let u = sub(b, a);
+    let v = sub(c, a);
+    let n = cross(u, v);
+    let n2 = dot(n, n);
+    if n2 == 0.0 {
+        return false;
+    }
+    let q = sub(sub(p, a), mul(n, dot(sub(p, a), n) / n2));
+    let (uu, vv, uv) = (dot(u, u), dot(v, v), dot(u, v));
+    let den = uu * vv - uv * uv;
+    if den <= 0.0 {
+        return false;
+    }
+    let s = (dot(q, u) * vv - dot(q, v) * uv) / den;
+    let t = (dot(q, v) * uu - dot(q, u) * uv) / den;
+    s >= -tol && t >= -tol && s + t <= 1.0 + tol
+}
+
+fn verify_vf_interval_crossing(
+    v0: V,
+    v1: V,
+    f0: Tri,
+    f1: Tri,
+    intervals: &[ContactInterval],
+    uncertainty: f64,
+) -> bool {
+    for iv in intervals {
+        let fe = lerp_tri(f0, f1, iv.t_enter);
+        let fx = lerp_tri(f0, f1, iv.t_exit);
+        let ne = cross(sub(fe[1], fe[0]), sub(fe[2], fe[0]));
+        let nx = cross(sub(fx[1], fx[0]), sub(fx[2], fx[0]));
+        // Require consistent face normal orientation across the interval.
+        if dot(ne, nx) <= 0.0 {
+            continue;
+        }
+        let s_enter = signed_plane_distance(lerp_v(v0, v1, iv.t_enter), fe);
+        let s_exit = signed_plane_distance(lerp_v(v0, v1, iv.t_exit), fx);
+        if (s_enter > 0.0 && s_exit < 0.0) || (s_enter < 0.0 && s_exit > 0.0) {
+            // Bisect inside the contact interval to verify the crossing lies on the finite triangle.
+            let mut lo = iv.t_enter;
+            let mut hi = iv.t_exit;
+            let mut s_lo = s_enter;
+            for _ in 0..32 {
+                let mid = 0.5 * (lo + hi);
+                let s_mid = signed_plane_distance(lerp_v(v0, v1, mid), lerp_tri(f0, f1, mid));
+                if (s_lo > 0.0 && s_mid > 0.0) || (s_lo < 0.0 && s_mid < 0.0) {
+                    lo = mid;
+                    s_lo = s_mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            let tm = 0.5 * (lo + hi);
+            let pm = lerp_v(v0, v1, tm);
+            let fm = lerp_tri(f0, f1, tm);
+            if point_in_tri_barycentric(pm, fm, 1e-6) && point_tri(pm, fm) <= uncertainty.max(1e-6)
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Conservative swept vertex-face contact query for linear motion over `t in [0, 1]`.
 pub fn query_swept_vf(
     v0: V,
@@ -382,12 +494,15 @@ pub fn query_swept_vf(
     let d1 = dist_fn(1.0);
     min_d = min_d.min(d0).min(d1);
 
+    let uncertainty = config.tolerance_m * 1e-3;
     let s0 = signed_plane_distance(v0, f0);
+    let sm = signed_plane_distance(lerp_v(v0, v1, 0.5), lerp_tri(f0, f1, 0.5));
     let s1 = signed_plane_distance(v1, f1);
-    let crossed_plane = (s0 > 0.0 && s1 < 0.0) || (s0 < 0.0 && s1 > 0.0);
-    let coplanar = s0.abs() <= config.tolerance_m * 1e-3
-        && s1.abs() <= config.tolerance_m * 1e-3
+    let coplanar = s0.abs() <= uncertainty
+        && sm.abs() <= uncertainty
+        && s1.abs() <= uncertainty
         && min_d <= config.tolerance_m;
+    let crossed_plane = verify_vf_interval_crossing(v0, v1, f0, f1, &intervals, uncertainty);
 
     Ok(classify_swept(
         intervals,
@@ -399,6 +514,69 @@ pub fn query_swept_vf(
         coplanar,
         evals + 2,
     ))
+}
+
+fn ee_triple_product(a: [V; 2], b: [V; 2]) -> (f64, V) {
+    let n = cross(sub(a[1], a[0]), sub(b[1], b[0]));
+    (dot(sub(b[0], a[0]), n), n)
+}
+
+fn verify_ee_interval_crossing(
+    a0: [V; 2],
+    a1: [V; 2],
+    b0: [V; 2],
+    b1: [V; 2],
+    intervals: &[ContactInterval],
+    uncertainty: f64,
+) -> bool {
+    for iv in intervals {
+        let ae = [
+            lerp_v(a0[0], a1[0], iv.t_enter),
+            lerp_v(a0[1], a1[1], iv.t_enter),
+        ];
+        let be = [
+            lerp_v(b0[0], b1[0], iv.t_enter),
+            lerp_v(b0[1], b1[1], iv.t_enter),
+        ];
+        let ax = [
+            lerp_v(a0[0], a1[0], iv.t_exit),
+            lerp_v(a0[1], a1[1], iv.t_exit),
+        ];
+        let bx = [
+            lerp_v(b0[0], b1[0], iv.t_exit),
+            lerp_v(b0[1], b1[1], iv.t_exit),
+        ];
+        let (ve, ne) = ee_triple_product(ae, be);
+        let (vx, nx) = ee_triple_product(ax, bx);
+        // Require consistent orientation so rotating skew segments do not trigger false crossings.
+        if dot(ne, nx) <= 0.0 {
+            continue;
+        }
+        if (ve > 0.0 && vx < 0.0) || (ve < 0.0 && vx > 0.0) {
+            let mut lo = iv.t_enter;
+            let mut hi = iv.t_exit;
+            let mut v_lo = ve;
+            for _ in 0..32 {
+                let mid = 0.5 * (lo + hi);
+                let am = [lerp_v(a0[0], a1[0], mid), lerp_v(a0[1], a1[1], mid)];
+                let bm = [lerp_v(b0[0], b1[0], mid), lerp_v(b0[1], b1[1], mid)];
+                let (vm, _) = ee_triple_product(am, bm);
+                if (v_lo > 0.0 && vm > 0.0) || (v_lo < 0.0 && vm < 0.0) {
+                    lo = mid;
+                    v_lo = vm;
+                } else {
+                    hi = mid;
+                }
+            }
+            let tm = 0.5 * (lo + hi);
+            let am = [lerp_v(a0[0], a1[0], tm), lerp_v(a0[1], a1[1], tm)];
+            let bm = [lerp_v(b0[0], b1[0], tm), lerp_v(b0[1], b1[1], tm)];
+            if edge_distance(am, bm) <= uncertainty.max(1e-6) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Conservative swept edge-edge contact query for linear motion over `t in [0, 1]`.
@@ -430,26 +608,16 @@ pub fn query_swept_ee(
     let d1 = dist_fn(1.0);
     min_d = min_d.min(d0).min(d1);
 
-    let s0 = {
-        let n = cross(sub(a0[1], a0[0]), sub(b0[1], b0[0]));
-        if len(n) > 1e-12 {
-            dot(sub(b0[0], a0[0]), n) / len(n)
-        } else {
-            0.0
-        }
+    let uncertainty = config.tolerance_m * 1e-3;
+    let is_parallel = |a: [V; 2], b: [V; 2]| {
+        let ua = sub(a[1], a[0]);
+        let ub = sub(b[1], b[0]);
+        len(cross(ua, ub)) <= (len(ua) * len(ub)) * 1e-8
     };
-    let s1 = {
-        let n = cross(sub(a1[1], a1[0]), sub(b1[1], b1[0]));
-        if len(n) > 1e-12 {
-            dot(sub(b1[0], a1[0]), n) / len(n)
-        } else {
-            0.0
-        }
-    };
-    let crossed = (s0 > 0.0 && s1 < 0.0) || (s0 < 0.0 && s1 > 0.0);
-    let ua0 = sub(a0[1], a0[0]);
-    let ub0 = sub(b0[1], b0[0]);
-    let parallel = len(cross(ua0, ub0)) <= (len(ua0) * len(ub0)) * 1e-8;
+    let am = [lerp_v(a0[0], a1[0], 0.5), lerp_v(a0[1], a1[1], 0.5)];
+    let bm = [lerp_v(b0[0], b1[0], 0.5), lerp_v(b0[1], b1[1], 0.5)];
+    let parallel = is_parallel(a0, b0) && is_parallel(am, bm) && is_parallel(a1, b1);
+    let crossed = verify_ee_interval_crossing(a0, a1, b0, b1, &intervals, uncertainty);
 
     Ok(classify_swept(
         intervals,
@@ -482,6 +650,8 @@ pub fn query_mesh_contacts(
     config: &SweptConfig,
 ) -> Result<ContactReport, String> {
     config.validate()?;
+    validate_snapshot(start)?;
+    validate_snapshot(end)?;
     if start.revision != end.revision {
         return Err("start and end snapshots must share the same topology revision".into());
     }
@@ -495,7 +665,6 @@ pub fn query_mesh_contacts(
     let scale = start.unit.scale();
     struct FaceEntry {
         obj_idx: usize,
-        face_idx: usize,
         obj_id: String,
         face_id: String,
         v_ids: [String; 3],
@@ -512,12 +681,14 @@ pub fn query_mesh_contacts(
         {
             return Err("snapshot object topology mismatch between start and end".into());
         }
-        for (fi, (fa, fb)) in oa.faces.iter().zip(&ob.faces).enumerate() {
+        for (va, vb) in oa.vertices.iter().zip(&ob.vertices) {
+            if va.id != vb.id {
+                return Err("snapshot vertex id mismatch between start and end".into());
+            }
+        }
+        for (fa, fb) in oa.faces.iter().zip(&ob.faces) {
             if fa.id != fb.id || fa.vertices != fb.vertices {
                 return Err("snapshot face topology mismatch between start and end".into());
-            }
-            if fa.vertices.iter().any(|&v| v >= oa.vertices.len()) {
-                return Err("invalid face vertex index in snapshot".into());
             }
             let t0 = fa.vertices.map(|v| mul(oa.vertices[v].position, scale));
             let t1 = fb.vertices.map(|v| mul(ob.vertices[v].position, scale));
@@ -526,7 +697,6 @@ pub fn query_mesh_contacts(
             let v_ids = fa.vertices.map(|v| oa.vertices[v].id.clone());
             faces.push(FaceEntry {
                 obj_idx: oi,
-                face_idx: fi,
                 obj_id: oa.id.clone(),
                 face_id: fa.id.clone(),
                 v_ids,
@@ -544,6 +714,7 @@ pub fn query_mesh_contacts(
     let mut total_findings = 0usize;
     let mut truncated = false;
     let mut pairs_checked = 0usize;
+    let mut expected_adjacency_count = 0usize;
 
     for (i, j) in candidates.pairs {
         let fa = &faces[i];
@@ -563,6 +734,7 @@ pub fn query_mesh_contacts(
         // Vertex-face checks: vertices of fa against fb
         for k in 0..3 {
             if shared_verts.contains(&fa.v_indices[k]) {
+                expected_adjacency_count += 1;
                 continue;
             }
             pairs_checked += 1;
@@ -591,6 +763,7 @@ pub fn query_mesh_contacts(
         // Vertex-face checks: vertices of fb against fa
         for k in 0..3 {
             if shared_verts.contains(&fb.v_indices[k]) {
+                expected_adjacency_count += 1;
                 continue;
             }
             pairs_checked += 1;
@@ -626,6 +799,7 @@ pub fn query_mesh_contacts(
                 let b_i0 = fb.v_indices[eb];
                 let b_i1 = fb.v_indices[eb_next];
                 if same_obj && (a_i0 == b_i0 || a_i0 == b_i1 || a_i1 == b_i0 || a_i1 == b_i1) {
+                    expected_adjacency_count += 1;
                     continue;
                 }
                 pairs_checked += 1;
@@ -657,9 +831,6 @@ pub fn query_mesh_contacts(
                 }
             }
         }
-
-        // Prevent unused warning on face_idx if needed for future diagnostics.
-        let _ = (fa.face_idx, fb.face_idx);
     }
 
     Ok(ContactReport {
@@ -667,6 +838,7 @@ pub fn query_mesh_contacts(
         unit: start.unit,
         tolerance_m: config.tolerance_m,
         pairs_checked,
+        expected_adjacency_count,
         total_findings,
         truncated,
         findings,
@@ -717,10 +889,93 @@ mod tests {
     #[test]
     fn swept_vf_grazing_detected() {
         let cfg = make_cfg();
+        // Face starts at z=0.005, vertex starts separated at z=0.01 and moves laterally to z=-0.01?
+        // To test true grazing (Touching, not InitialOverlap or Crossing), move the vertex from
+        // z=0.01 to z=0.0005 (ends inside tolerance, never crosses plane).
         let tri = unit_tri_z0();
-        let res = query_swept_vf([0.5, 0.5, 0.0005], [0.5, 0.5, 0.0005], tri, tri, &cfg).unwrap();
-        assert_eq!(res.kind, ContactKind::InitialOverlap);
+        let res = query_swept_vf([0.5, 0.5, 0.01], [0.5, 0.5, 0.0005], tri, tri, &cfg).unwrap();
+        assert_eq!(res.kind, ContactKind::Touching);
         assert!(!res.intervals.is_empty());
+    }
+
+    #[test]
+    fn swept_vf_outside_edge_not_crossing() {
+        let cfg = make_cfg();
+        let tri = unit_tri_z0();
+        // Passes from z=+1 to z=-1 just outside the x=0 edge (distance 0.0005 <= tolerance_m).
+        let res =
+            query_swept_vf([-0.0005, 0.5, 1.0], [-0.0005, 0.5, -1.0], tri, tri, &cfg).unwrap();
+        assert_ne!(res.kind, ContactKind::Crossing);
+        assert_eq!(res.kind, ContactKind::Touching);
+    }
+
+    #[test]
+    fn swept_ee_parallel_to_crossing_not_coplanar() {
+        let cfg = make_cfg();
+        // Edge A starts parallel to edge B at z=0 and rotates to cross it.
+        let a0 = [[-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]];
+        let a1 = [[0.0, -1.0, 0.0], [0.0, 1.0, 0.0]];
+        let b = [[-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]];
+        let res = query_swept_ee(a0, a1, b, b, &cfg).unwrap();
+        assert_ne!(res.kind, ContactKind::CoplanarOverlap);
+    }
+
+    #[test]
+    fn swept_ee_skew_near_miss_not_crossing() {
+        let cfg = make_cfg();
+        let a0 = [[-1.0, 0.0, 0.05], [1.0, 0.0, 0.05]];
+        let a1 = [[-1.0, 0.0, 0.05], [1.0, 0.0, 0.05]];
+        let b = [[0.0, -1.0, 0.0], [0.0, 1.0, 0.0]];
+        let res = query_swept_ee(a0, a1, b, b, &cfg).unwrap();
+        assert_eq!(res.kind, ContactKind::Separated);
+    }
+
+    #[test]
+    fn static_ee_classifications() {
+        let a = [[-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]];
+        let b_collinear = [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0]];
+        let b_touch = [[0.0, -1.0, 0.0005], [0.0, 1.0, 0.0005]];
+        let b_sep = [[0.0, -1.0, 0.1], [0.0, 1.0, 0.1]];
+
+        assert_eq!(
+            query_static_ee(a, b_collinear, 1e-3).unwrap().kind,
+            ContactKind::CoplanarOverlap
+        );
+        assert_eq!(
+            query_static_ee(a, b_touch, 1e-3).unwrap().kind,
+            ContactKind::Touching
+        );
+        assert_eq!(
+            query_static_ee(a, b_sep, 1e-3).unwrap().kind,
+            ContactKind::Separated
+        );
+    }
+
+    #[test]
+    fn validate_edge_large_tolerance_accepts_unit_edge() {
+        let cfg = SweptConfig {
+            tolerance_m: 2.0,
+            time_resolution: 1e-2,
+            max_evals: 2048,
+            max_findings: 10,
+        };
+        let a = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]];
+        let b = [[0.0, 10.0, 0.0], [1.0, 10.0, 0.0]];
+        let res = query_swept_ee(a, a, b, b, &cfg).unwrap();
+        assert_eq!(res.kind, ContactKind::Separated);
+    }
+
+    #[test]
+    fn swept_max_evals_errors_explicitly() {
+        let cfg = SweptConfig {
+            tolerance_m: 1e-3,
+            time_resolution: 1e-6,
+            max_evals: 4,
+            max_findings: 10,
+        };
+        let tri = unit_tri_z0();
+        let err = query_swept_vf([0.5, 0.5, 1.0], [0.5, 0.5, -1.0], tri, tri, &cfg).unwrap_err();
+        assert!(err.contains("max_evals"));
     }
 
     #[test]
@@ -773,12 +1028,12 @@ mod tests {
 
     #[test]
     fn mesh_contacts_self_contact_and_unit_scaling() {
-        let make_snap = |z_top: f64| Snapshot {
+        let make_snap = |z_top: f64, unit: Unit, scale_pos: f64| Snapshot {
             schema_version: 1,
             coordinate_space: CoordinateSpace::World,
             checks: vec![crate::Check::StaticContact],
             revision: "rev-1".into(),
-            unit: Unit::Meters,
+            unit,
             tolerance_m: 1e-3,
             objects: vec![Object {
                 id: "cloth".into(),
@@ -790,23 +1045,23 @@ mod tests {
                     },
                     Vertex {
                         id: "v1".into(),
-                        position: [2.0, 0.0, 0.0],
+                        position: [2.0 * scale_pos, 0.0, 0.0],
                     },
                     Vertex {
                         id: "v2".into(),
-                        position: [0.0, 2.0, 0.0],
+                        position: [0.0, 2.0 * scale_pos, 0.0],
                     },
                     Vertex {
                         id: "v3".into(),
-                        position: [0.2, 0.2, z_top],
+                        position: [0.2 * scale_pos, 0.2 * scale_pos, z_top * scale_pos],
                     },
                     Vertex {
                         id: "v4".into(),
-                        position: [0.8, 0.2, z_top],
+                        position: [0.8 * scale_pos, 0.2 * scale_pos, z_top * scale_pos],
                     },
                     Vertex {
                         id: "v5".into(),
-                        position: [0.2, 0.8, z_top],
+                        position: [0.2 * scale_pos, 0.8 * scale_pos, z_top * scale_pos],
                     },
                 ],
                 faces: vec![
@@ -826,15 +1081,104 @@ mod tests {
             }],
         };
 
-        let start = make_snap(0.5);
-        let end = make_snap(-0.5);
+        let start = make_snap(0.5, Unit::Meters, 1.0);
+        let end = make_snap(-0.5, Unit::Meters, 1.0);
         let cfg = make_cfg();
-        let report = query_mesh_contacts(&start, &end, &cfg).unwrap();
-        assert_eq!(report.revision, "rev-1");
-        assert!(report.total_findings > 0);
-        assert!(report
+        let report_m = query_mesh_contacts(&start, &end, &cfg).unwrap();
+        assert_eq!(report_m.revision, "rev-1");
+        assert!(report_m.total_findings > 0);
+        assert!(report_m
             .findings
             .iter()
             .any(|f| f.kind == ContactKind::Crossing));
+
+        let start_cm = make_snap(0.5, Unit::Centimeters, 100.0);
+        let end_cm = make_snap(-0.5, Unit::Centimeters, 100.0);
+        let report_cm = query_mesh_contacts(&start_cm, &end_cm, &cfg).unwrap();
+        assert_eq!(report_cm.unit.scale(), Unit::Centimeters.scale());
+        assert_eq!(report_cm.total_findings, report_m.total_findings);
+
+        // Truncation check
+        let mut trunc_cfg = cfg;
+        trunc_cfg.max_findings = 1;
+        let report_trunc = query_mesh_contacts(&start, &end, &trunc_cfg).unwrap();
+        assert!(report_trunc.truncated);
+        assert_eq!(report_trunc.findings.len(), 1);
+    }
+
+    #[test]
+    fn mesh_contacts_validates_contract_and_vertex_ids() {
+        let base_obj = |v0_id: &str, v1_id: &str, det: f64| Object {
+            id: "o0".into(),
+            transform_determinant: det,
+            vertices: vec![
+                Vertex {
+                    id: v0_id.into(),
+                    position: [0.0, 0.0, 0.0],
+                },
+                Vertex {
+                    id: v1_id.into(),
+                    position: [1.0, 0.0, 0.0],
+                },
+                Vertex {
+                    id: "v2".into(),
+                    position: [0.0, 1.0, 0.0],
+                },
+            ],
+            faces: vec![Face {
+                id: "f0".into(),
+                component_id: None,
+                vertices: [0, 1, 2],
+                corner_normals: None,
+            }],
+        };
+        let make_snap = |ver: u32, rev: &str, unit: Unit, obj: Object| Snapshot {
+            schema_version: ver,
+            coordinate_space: CoordinateSpace::World,
+            checks: vec![crate::Check::StaticContact],
+            revision: rev.into(),
+            unit,
+            tolerance_m: 1e-3,
+            objects: vec![obj],
+        };
+        let cfg = make_cfg();
+        let ok = make_snap(1, "r1", Unit::Meters, base_obj("v0", "v1", 1.0));
+
+        assert!(query_mesh_contacts(
+            &make_snap(2, "r1", Unit::Meters, base_obj("v0", "v1", 1.0)),
+            &ok,
+            &cfg
+        )
+        .is_err());
+        assert!(query_mesh_contacts(
+            &make_snap(1, "", Unit::Meters, base_obj("v0", "v1", 1.0)),
+            &make_snap(1, "", Unit::Meters, base_obj("v0", "v1", 1.0)),
+            &cfg
+        )
+        .is_err());
+        assert!(query_mesh_contacts(
+            &ok,
+            &make_snap(1, "r2", Unit::Meters, base_obj("v0", "v1", 1.0)),
+            &cfg
+        )
+        .is_err());
+        assert!(query_mesh_contacts(
+            &ok,
+            &make_snap(1, "r1", Unit::Centimeters, base_obj("v0", "v1", 1.0)),
+            &cfg
+        )
+        .is_err());
+        assert!(query_mesh_contacts(
+            &ok,
+            &make_snap(1, "r1", Unit::Meters, base_obj("v0", "v1", 0.0)),
+            &cfg
+        )
+        .is_err());
+        assert!(query_mesh_contacts(
+            &ok,
+            &make_snap(1, "r1", Unit::Meters, base_obj("v1", "v0", 1.0)),
+            &cfg
+        )
+        .is_err());
     }
 }
