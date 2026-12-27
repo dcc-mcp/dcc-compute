@@ -12,4 +12,5 @@ path = "src/main.rs"
 
 [dependencies]
 dcc-compute-mesh = { path = "../dcc-compute-mesh" }
+dcc-compute-particles = { path = "../dcc-compute-particles" }
 serde_json.workspace = true

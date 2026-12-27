@@ -1,4 +1,4 @@
-//! Thin MCP stdio transport for the existing read-only mesh SDK. No host registry,
+//! Thin MCP stdio transport for the read-only mesh and particle SDKs. No host registry,
 //! filesystem reads from tool arguments, persistent sessions or network listener.
 use serde_json::{json, Value};
 use std::io::{self, BufRead, Read, Write};
@@ -7,6 +7,7 @@ const PROTOCOLS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-
 const MAX_FRAME: usize = 4 * 1024 * 1024;
 const INSPECT: &str = "compute_mesh_ops__inspect_quality";
 const SWEPT: &str = "compute_mesh_ops__inspect_swept_primitives";
+const NEIGHBORS: &str = "compute_particle_ops__inspect_neighbors";
 
 fn tools() -> Value {
     let annotations = json!({"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false});
@@ -14,9 +15,12 @@ fn tools() -> Value {
         serde_json::from_str(include_str!("../schemas/mesh-inspect.json")).expect("checked schema");
     let swept: Value =
         serde_json::from_str(include_str!("../schemas/mesh-swept.json")).expect("checked schema");
+    let neighbors: Value = serde_json::from_str(include_str!("../schemas/particle-neighbors.json"))
+        .expect("checked schema");
     json!({"tools":[
         {"name":INSPECT,"description":"Read-only host-neutral triangle surface quality reference. Inline schema-1 world snapshot; reports topology, normals, static surface contact, partial/uncertain results. No repair or solid penetration depth.","inputSchema":inspect,"annotations":annotations},
-        {"name":SWEPT,"description":"Read-only reference for explicitly supplied linear vertex-face and edge-edge intervals, thickness and revision IDs. Not full mesh CCD, certified exact predicates or physics.","inputSchema":swept,"annotations":annotations}
+        {"name":SWEPT,"description":"Read-only reference for explicitly supplied linear vertex-face and edge-edge intervals, thickness and revision IDs. Not full mesh CCD, certified exact predicates or physics.","inputSchema":swept,"annotations":annotations},
+        {"name":NEIGHBORS,"description":"Read-only exact-radius particle neighbors in world metres for explicit original IDs, bounded output. Fixed positions; not a fluid solver.","inputSchema":neighbors,"annotations":annotations}
     ]})
 }
 
@@ -28,7 +32,7 @@ fn error(id: Value, code: i64, message: &str) -> Value {
 }
 
 fn call(name: &str, args: Value, structured: bool) -> Value {
-    // Deserialization is the typed mesh boundary, the same library as local CLI.
+    // Deserialization is the typed snapshot boundary, the same library as local CLI.
     let report: Result<Value, String> = match name {
         INSPECT => serde_json::from_value(args)
             .map_err(|e| e.to_string())
@@ -37,6 +41,10 @@ fn call(name: &str, args: Value, structured: bool) -> Value {
         SWEPT => serde_json::from_value(args)
             .map_err(|e| e.to_string())
             .and_then(dcc_compute_mesh::sweep)
+            .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string())),
+        NEIGHBORS => serde_json::from_value(args)
+            .map_err(|e| e.to_string())
+            .and_then(dcc_compute_particles::inspect_neighbors)
             .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string())),
         _ => unreachable!("only advertised tools dispatched"),
     };
@@ -121,7 +129,7 @@ impl Connection {
                 self.protocol = Some(chosen);
                 result(
                     id,
-                    json!({"protocolVersion":chosen,"capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"dcc-compute","version":env!("CARGO_PKG_VERSION")},"instructions":"Only inline schema-1 mesh inspection inputs. No host access, repair or certified CCD."}),
+                    json!({"protocolVersion":chosen,"capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"dcc-compute","version":env!("CARGO_PKG_VERSION")},"instructions":"Only inline schema-1 mesh and particle inspection inputs. No host access, repair, certified CCD or physics solve."}),
                 )
             }
             _ if !self.initialized => error(
@@ -140,7 +148,7 @@ impl Connection {
                 let Some(name) = params.get("name").and_then(Value::as_str) else {
                     return Some(error(id, -32602, "Tool name required"));
                 };
-                if name != INSPECT && name != SWEPT {
+                if name != INSPECT && name != SWEPT && name != NEIGHBORS {
                     return Some(error(id, -32602, "Unknown tool"));
                 }
                 if params
