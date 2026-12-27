@@ -4,7 +4,7 @@ use dcc_compute_particles::{
     sph::{DomainBounds, NeighborStorageMode, SphParams, SphState},
     Particle,
 };
-use std::{env, mem::size_of, time::Instant};
+use std::{env, time::Instant};
 
 #[derive(Default)]
 struct Mem {
@@ -15,6 +15,7 @@ struct Mem {
 
 #[cfg(windows)]
 fn memory() -> Mem {
+    use std::mem::size_of;
     #[repr(C)]
     #[derive(Default)]
     struct Counts {
