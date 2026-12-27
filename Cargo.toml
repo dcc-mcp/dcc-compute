@@ -1,0 +1,14 @@
+[workspace]
+resolver = "2"
+members = ["crates/dcc-compute-mesh", "crates/dcc-compute-cli"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.88"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
