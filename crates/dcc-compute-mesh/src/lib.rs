@@ -1,5 +1,6 @@
 //! Atomic read-only mesh inspection proof. No Motion, DCC, solver or repair dependency.
 //! Ordinary f64 reference predicates, explicit uncertainty; not exact predicates or solid penetration.
+pub mod contact;
 pub mod spatial;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
