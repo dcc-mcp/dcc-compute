@@ -1,0 +1,15 @@
+[package]
+name = "dcc-compute-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "dcc-compute"
+path = "src/main.rs"
+
+[dependencies]
+dcc-compute-mesh = { path = "../dcc-compute-mesh" }
+serde_json.workspace = true

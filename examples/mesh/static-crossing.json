@@ -1,0 +1,108 @@
+{
+  "schema_version": 1,
+  "coordinate_space": "world",
+  "revision": "snapshot-1",
+  "unit": "meters",
+  "tolerance_m": 1e-06,
+  "objects": [
+    {
+      "id": "a",
+      "transform_determinant": 1,
+      "vertices": [
+        {
+          "id": "a0",
+          "position": [
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "id": "a1",
+          "position": [
+            2,
+            0,
+            0
+          ]
+        },
+        {
+          "id": "a2",
+          "position": [
+            0,
+            2,
+            0
+          ]
+        }
+      ],
+      "faces": [
+        {
+          "id": "af",
+          "vertices": [
+            0,
+            1,
+            2
+          ],
+          "corner_normals": [
+            [
+              0,
+              0,
+              1
+            ],
+            [
+              0,
+              0.6,
+              0.8
+            ],
+            [
+              0,
+              0,
+              1
+            ]
+          ],
+          "component_id": "a-surface"
+        }
+      ]
+    },
+    {
+      "id": "b",
+      "transform_determinant": 1,
+      "vertices": [
+        {
+          "id": "b0",
+          "position": [
+            0.5,
+            0.5,
+            -1
+          ]
+        },
+        {
+          "id": "b1",
+          "position": [
+            0.5,
+            0.5,
+            1
+          ]
+        },
+        {
+          "id": "b2",
+          "position": [
+            1.5,
+            0.5,
+            0
+          ]
+        }
+      ],
+      "faces": [
+        {
+          "id": "bf",
+          "vertices": [
+            0,
+            1,
+            2
+          ],
+          "component_id": "b-surface"
+        }
+      ]
+    }
+  ]
+}

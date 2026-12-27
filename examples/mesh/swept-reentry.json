@@ -1,0 +1,229 @@
+{
+  "schema_version": 1,
+  "coordinate_space": "world",
+  "unit": "meters",
+  "thickness_m": 0.0015,
+  "tolerance_m": 1e-07,
+  "intervals": [
+    {
+      "pair_id": "same-vf",
+      "from_revision": "r0",
+      "to_revision": "r1",
+      "start_time_s": 0,
+      "end_time_s": 1,
+      "primitives": {
+        "kind": "vertex_face",
+        "point_from": [
+          0.5,
+          0.5,
+          0.02
+        ],
+        "point_to": [
+          0.5,
+          0.5,
+          -0.02
+        ],
+        "triangle_from": [
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            2,
+            0,
+            0
+          ],
+          [
+            0,
+            2,
+            0
+          ]
+        ],
+        "triangle_to": [
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            2,
+            0,
+            0
+          ],
+          [
+            0,
+            2,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "pair_id": "same-vf",
+      "from_revision": "r1",
+      "to_revision": "r2",
+      "start_time_s": 1,
+      "end_time_s": 2,
+      "primitives": {
+        "kind": "vertex_face",
+        "point_from": [
+          0.5,
+          0.5,
+          -0.02
+        ],
+        "point_to": [
+          0.5,
+          0.5,
+          -0.04
+        ],
+        "triangle_from": [
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            2,
+            0,
+            0
+          ],
+          [
+            0,
+            2,
+            0
+          ]
+        ],
+        "triangle_to": [
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            2,
+            0,
+            0
+          ],
+          [
+            0,
+            2,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "pair_id": "same-vf",
+      "from_revision": "r2",
+      "to_revision": "r3",
+      "start_time_s": 2,
+      "end_time_s": 3,
+      "primitives": {
+        "kind": "vertex_face",
+        "point_from": [
+          0.5,
+          0.5,
+          -0.04
+        ],
+        "point_to": [
+          0.5,
+          0.5,
+          0.02
+        ],
+        "triangle_from": [
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            2,
+            0,
+            0
+          ],
+          [
+            0,
+            2,
+            0
+          ]
+        ],
+        "triangle_to": [
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            2,
+            0,
+            0
+          ],
+          [
+            0,
+            2,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "pair_id": "ee",
+      "from_revision": "r0",
+      "to_revision": "r1",
+      "start_time_s": 0,
+      "end_time_s": 1,
+      "primitives": {
+        "kind": "edge_edge",
+        "first_from": [
+          [
+            -1,
+            0,
+            0
+          ],
+          [
+            1,
+            0,
+            0
+          ]
+        ],
+        "first_to": [
+          [
+            -1,
+            0,
+            0
+          ],
+          [
+            1,
+            0,
+            0
+          ]
+        ],
+        "second_from": [
+          [
+            0,
+            0.02,
+            -1
+          ],
+          [
+            0,
+            0.02,
+            1
+          ]
+        ],
+        "second_to": [
+          [
+            0,
+            -0.02,
+            -1
+          ],
+          [
+            0,
+            -0.02,
+            1
+          ]
+        ]
+      }
+    }
+  ]
+}

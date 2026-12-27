@@ -1,0 +1,236 @@
+use dcc_compute_mesh::{Snapshot, SweepRequest};
+use serde_json::{json, Value};
+use std::{
+    io::{BufRead, BufReader, Write},
+    path::PathBuf,
+    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+};
+const INSPECT: &str = "compute_mesh_ops__inspect_quality";
+const SWEPT: &str = "compute_mesh_ops__inspect_swept_primitives";
+struct Server {
+    child: Child,
+    stdin: ChildStdin,
+    stdout: BufReader<ChildStdout>,
+}
+impl Server {
+    fn new() -> Self {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_dcc-compute"))
+            .arg("mcp-serve")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let stdout = BufReader::new(child.stdout.take().unwrap());
+        Self {
+            child,
+            stdin,
+            stdout,
+        }
+    }
+    fn send(&mut self, v: Value) {
+        writeln!(self.stdin, "{v}").unwrap();
+        self.stdin.flush().unwrap();
+    }
+    fn read(&mut self) -> Value {
+        let mut line = String::new();
+        assert!(
+            self.stdout.read_line(&mut line).unwrap() > 0,
+            "server closed"
+        );
+        serde_json::from_str(&line).unwrap()
+    }
+    fn rpc(&mut self, id: Value, method: &str, params: Value) -> Value {
+        self.send(json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}));
+        let r = self.read();
+        assert_eq!(r["id"], id);
+        assert_eq!(r["jsonrpc"], "2.0");
+        r
+    }
+    fn init(&mut self, requested: &str) -> Value {
+        let r=self.rpc(json!("init"),"initialize",json!({"protocolVersion":requested,"capabilities":{},"clientInfo":{"name":"contract-test","version":"1"}}));
+        self.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
+        r
+    }
+    fn close(self) {
+        let Self {
+            mut child,
+            stdin,
+            stdout,
+        } = self;
+        drop(stdin);
+        assert!(child.wait().unwrap().success());
+        let mut line = String::new();
+        let mut stdout = stdout;
+        assert_eq!(
+            stdout.read_line(&mut line).unwrap(),
+            0,
+            "unexpected stdout or notification reply"
+        );
+    }
+}
+fn fixture(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/mesh")
+        .join(name)
+}
+fn cli(op: &str, p: &PathBuf) -> String {
+    let r = Command::new(env!("CARGO_BIN_EXE_dcc-compute"))
+        .args(["mesh", op])
+        .arg(p)
+        .output()
+        .unwrap();
+    assert!(r.status.success());
+    String::from_utf8(r.stdout).unwrap().trim_end().to_string()
+}
+#[test]
+fn actual_stdio_three_way_parity() {
+    let mut s = Server::new();
+    let r = s.init("2025-11-25");
+    assert_eq!(r["result"]["protocolVersion"], "2025-11-25");
+    assert_eq!(r["result"]["serverInfo"]["name"], "dcc-compute");
+    let l = s.rpc(json!(1), "tools/list", json!({}));
+    let tools = l["result"]["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 2);
+    for (name, op, file) in [
+        (INSPECT, "inspect", "static-crossing.json"),
+        (SWEPT, "swept", "swept-reentry.json"),
+    ] {
+        let t = tools.iter().find(|v| v["name"] == name).unwrap();
+        assert_eq!(t["annotations"]["readOnlyHint"], true);
+        assert_eq!(t["inputSchema"]["properties"]["schema_version"]["const"], 1);
+        let path = fixture(file);
+        let raw = std::fs::read(&path).unwrap();
+        let args: Value = serde_json::from_slice(&raw).unwrap();
+        let direct = if name == INSPECT {
+            serde_json::to_value(
+                dcc_compute_mesh::inspect(serde_json::from_slice::<Snapshot>(&raw).unwrap())
+                    .unwrap(),
+            )
+            .unwrap()
+        } else {
+            serde_json::to_value(
+                dcc_compute_mesh::sweep(serde_json::from_slice::<SweepRequest>(&raw).unwrap())
+                    .unwrap(),
+            )
+            .unwrap()
+        };
+        let expected = json!({"ok":true,"report":direct}).to_string();
+        let r = s.rpc(
+            json!(2),
+            "tools/call",
+            json!({"name":name,"arguments":args}),
+        );
+        let body = &r["result"];
+        assert_eq!(body["isError"], false);
+        let text = body["content"][0]["text"].as_str().unwrap();
+        assert_eq!(text, cli(op, &path));
+        assert_eq!(text, expected);
+        // JSON number parsing may change a float's last bit: compare both reparsed values.
+        assert_eq!(
+            body["structuredContent"],
+            serde_json::from_str::<Value>(text).unwrap()
+        );
+        assert_eq!(std::fs::read(path).unwrap(), raw);
+    }
+    s.close();
+}
+#[test]
+fn protocol_and_typed_negative_boundary() {
+    let mut s = Server::new();
+    assert_eq!(
+        s.rpc(json!(1), "tools/list", json!({}))["error"]["code"],
+        -32002
+    );
+    assert_eq!(
+        s.rpc(
+            json!(2),
+            "initialize",
+            json!({"protocolVersion":"2025-06-18"})
+        )["error"]["code"],
+        -32602
+    );
+    let r=s.rpc(json!(3),"initialize",json!({"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"x","version":"1"}}));
+    assert_eq!(r["result"]["protocolVersion"], "2025-06-18");
+    assert_eq!(
+        s.rpc(json!(4), "tools/list", json!({}))["error"]["code"],
+        -32002
+    );
+    s.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
+    assert_eq!(s.rpc(json!(5), "ping", json!({}))["result"], json!({}));
+    assert_eq!(
+        s.rpc(json!(6), "tools/list", json!({"cursor":"unknown"}))["error"]["code"],
+        -32602
+    );
+    assert_eq!(
+        s.rpc(
+            json!(7),
+            "tools/call",
+            json!({"name":"mesh_repair","arguments":{}})
+        )["error"]["code"],
+        -32602
+    );
+    let path = fixture("static-crossing.json");
+    let mut args: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    args["schema_version"] = json!(99);
+    let r = s.rpc(
+        json!(8),
+        "tools/call",
+        json!({"name":INSPECT,"arguments":args}),
+    );
+    assert_eq!(r["result"]["isError"], true);
+    assert_eq!(
+        r["result"]["structuredContent"]["error_code"],
+        "invalid_or_unsupported_input"
+    );
+    let path = fixture("swept-reentry.json");
+    let mut args: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    args["file"] = json!("never-read.json");
+    let r = s.rpc(
+        json!(9),
+        "tools/call",
+        json!({"name":SWEPT,"arguments":args}),
+    );
+    assert_eq!(r["result"]["isError"], true);
+    assert_eq!(
+        s.rpc(json!(10), "resources/read", json!({}))["error"]["code"],
+        -32601
+    );
+    writeln!(s.stdin, "{{not json}}").unwrap();
+    s.stdin.flush().unwrap();
+    assert_eq!(s.read()["error"]["code"], -32700);
+    s.close();
+}
+#[test]
+fn legacy_text_only_and_version_negotiation() {
+    for requested in ["2025-03-26", "2024-11-05", "unsupported"] {
+        let mut s = Server::new();
+        let r = s.init(requested);
+        let chosen = r["result"]["protocolVersion"].as_str().unwrap();
+        assert_eq!(
+            chosen,
+            if requested == "unsupported" {
+                "2025-11-25"
+            } else {
+                requested
+            }
+        );
+        if requested != "unsupported" {
+            let args: Value =
+                serde_json::from_slice(&std::fs::read(fixture("static-crossing.json")).unwrap())
+                    .unwrap();
+            let r = s.rpc(
+                json!(1),
+                "tools/call",
+                json!({"name":INSPECT,"arguments":args}),
+            );
+            assert_eq!(r["result"]["isError"], false);
+            assert!(r["result"].get("structuredContent").is_none());
+            assert!(r["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("triangle_crossing"));
+        }
+        s.close();
+    }
+}
