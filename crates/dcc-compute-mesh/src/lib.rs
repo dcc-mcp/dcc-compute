@@ -1,5 +1,6 @@
 //! Atomic read-only mesh inspection proof. No Motion, DCC, solver or repair dependency.
 //! Ordinary f64 reference predicates, explicit uncertainty; not exact predicates or solid penetration.
+pub mod spatial;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 pub type V = [f64; 3];
@@ -311,6 +312,7 @@ pub enum Check {
     Topology,
     Normals,
     StaticContact,
+    BroadPhase,
 }
 fn default_checks() -> Vec<Check> {
     vec![Check::Topology, Check::Normals, Check::StaticContact]
@@ -372,6 +374,43 @@ pub struct Finding {
     pub other_component_id: Option<String>,
     pub other_vertex_ids: Vec<String>,
 }
+/// Exact indexed connectivity; no welding, removal or inferred semantic labels.
+#[derive(Debug, Serialize)]
+pub struct ComponentSummary {
+    pub object_id: String,
+    pub seed_vertex_id: String,
+    pub vertex_count: usize,
+    pub valid_face_count: usize,
+    pub example_vertex_ids: Vec<String>,
+    pub example_face_ids: Vec<String>,
+}
+#[derive(Debug, Serialize)]
+pub struct ComponentsReport {
+    pub component_count: usize,
+    pub isolated_vertices: usize,
+    pub components: Vec<ComponentSummary>,
+    pub truncated: bool,
+}
+#[derive(Debug, Serialize)]
+pub struct CandidatePair {
+    pub object_id: String,
+    pub face_id: String,
+    pub component_id: Option<String>,
+    pub vertex_ids: Vec<String>,
+    pub other_object_id: String,
+    pub other_face_id: String,
+    pub other_component_id: Option<String>,
+    pub other_vertex_ids: Vec<String>,
+}
+#[derive(Debug, Serialize)]
+pub struct BroadPhaseReport {
+    pub input_valid_faces: usize,
+    pub candidate_pair_count: usize,
+    pub active_pair_tests: usize,
+    pub sweep_axis: usize,
+    pub examples: Vec<CandidatePair>,
+    pub examples_truncated: bool,
+}
 #[derive(Debug, Serialize)]
 pub struct Report {
     pub schema_version: u32,
@@ -379,6 +418,7 @@ pub struct Report {
     pub tolerance_m: f64,
     pub coordinate_space: &'static str,
     pub checks: BTreeMap<Check, &'static str>,
+    pub input_vertices: usize,
     pub input_faces: usize,
     pub evaluated_valid_faces: usize,
     pub revision: String,
@@ -389,6 +429,10 @@ pub struct Report {
     pub truncated: bool,
     pub total_detailed_findings: usize,
     pub pairs_checked: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub components: Option<ComponentsReport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub broad_phase: Option<BroadPhaseReport>,
 }
 impl Report {
     fn count(&mut self, k: &'static str) {
@@ -404,7 +448,8 @@ impl Report {
             | "nonmanifold_edge"
             | "inconsistent_edge_winding"
             | "triangle_crossing"
-            | "coplanar_overlap" => "error",
+            | "coplanar_overlap"
+            | "duplicate_indexed_face" => "error",
             "open_boundary_edge" | "mirrored_transform" | "triangle_touch" => "info",
             _ => "review",
         };
@@ -423,6 +468,81 @@ struct ValidFace {
     t: Tri,
     idx: [usize; 3],
 }
+fn root(parent: &mut [usize], mut n: usize) -> usize {
+    while parent[n] != n {
+        parent[n] = parent[parent[n]];
+        n = parent[n];
+    }
+    n
+}
+fn indexed_components(object: &Object, fs: &[ValidFace], report: &mut ComponentsReport) {
+    let n = object.vertices.len();
+    let mut parent: Vec<_> = (0..n).collect();
+    let mut size = vec![1usize; n];
+    for f in fs {
+        for (a, b) in [(f.idx[0], f.idx[1]), (f.idx[0], f.idx[2])] {
+            let (mut x, mut y) = (root(&mut parent, a), root(&mut parent, b));
+            if x == y {
+                continue;
+            }
+            if size[x] < size[y] {
+                std::mem::swap(&mut x, &mut y);
+            }
+            parent[y] = x;
+            size[x] += size[y];
+        }
+    }
+    // Count all groups, but allocate stable-ID details only for the bounded result.
+    let mut members = vec![0usize; n];
+    let mut face_counts = vec![0usize; n];
+    let mut slots = vec![usize::MAX; n];
+    for (i, v) in object.vertices.iter().enumerate() {
+        let r = root(&mut parent, i);
+        if members[r] == 0 {
+            report.component_count += 1;
+            if report.components.len() < LIMIT {
+                slots[r] = report.components.len();
+                report.components.push(ComponentSummary {
+                    object_id: object.id.clone(),
+                    seed_vertex_id: v.id.clone(),
+                    vertex_count: 0,
+                    valid_face_count: 0,
+                    example_vertex_ids: vec![],
+                    example_face_ids: vec![],
+                });
+            } else {
+                report.truncated = true;
+            }
+        }
+        members[r] += 1;
+        if slots[r] != usize::MAX {
+            let c = &mut report.components[slots[r]];
+            c.vertex_count += 1;
+            if v.id < c.seed_vertex_id {
+                c.seed_vertex_id = v.id.clone();
+            }
+            if c.example_vertex_ids.len() < 16 {
+                c.example_vertex_ids.push(v.id.clone());
+            }
+        }
+    }
+    for f in fs {
+        let r = root(&mut parent, f.idx[0]);
+        face_counts[r] += 1;
+        if slots[r] != usize::MAX {
+            let c = &mut report.components[slots[r]];
+            c.valid_face_count += 1;
+            if c.example_face_ids.len() < 16 {
+                c.example_face_ids.push(object.faces[f.face].id.clone());
+            }
+        }
+    }
+    report.isolated_vertices += members
+        .iter()
+        .zip(face_counts)
+        .filter(|(n, f)| **n > 0 && *f == 0)
+        .count();
+}
 pub fn inspect(s: Snapshot) -> Result<Report, String> {
     if s.schema_version != 1
         || s.revision.is_empty()
@@ -438,19 +558,18 @@ pub fn inspect(s: Snapshot) -> Result<Report, String> {
     let topo = choices.contains(&Check::Topology);
     let normals = choices.contains(&Check::Normals);
     let pair = choices.contains(&Check::StaticContact);
+    let broad = choices.contains(&Check::BroadPhase);
     let mut ids = BTreeSet::new();
     let scale = s.unit.scale();
     let eps = s.tolerance_m;
-    let mut r=Report{schema_version:1,unit:s.unit,tolerance_m:eps,coordinate_space:"world",checks:choices.iter().map(|&x|(x,"verified_reference")).collect(),input_faces:0,evaluated_valid_faces:0,revision:s.revision,status:"sampled_surface_report",scope:"world-space triangle surface checks only; no enclosed-volume containment, no physical penetration depth, no repair, ordinary f64; uncertain is not clean",counts:BTreeMap::new(),findings:vec![],truncated:false,total_detailed_findings:0,pairs_checked:0};
+    let mut r=Report{schema_version:1,unit:s.unit,tolerance_m:eps,coordinate_space:"world",checks:choices.iter().map(|&x|(x,"verified_reference")).collect(),input_vertices:0,input_faces:0,evaluated_valid_faces:0,revision:s.revision,status:"sampled_surface_report",scope:"world-space triangle surface checks only; no enclosed-volume containment, no physical penetration depth, no repair, ordinary f64; uncertain is not clean",counts:BTreeMap::new(),findings:vec![],truncated:false,total_detailed_findings:0,pairs_checked:0,components:topo.then(||ComponentsReport{component_count:0,isolated_vertices:0,components:vec![],truncated:false}),broad_phase:None};
     let mut fs = Vec::new();
     let mut face_total = 0usize;
     for o in &s.objects {
+        r.input_vertices += o.vertices.len();
         face_total = face_total.saturating_add(o.faces.len());
     }
     r.input_faces = face_total;
-    if pair && face_total.saturating_mul(face_total) > 4_000_000 {
-        return Err("reference pair-work limit; use bounded subset, no result".into());
-    }
     for (oi, o) in s.objects.iter().enumerate() {
         if o.id.is_empty() || !ids.insert(&o.id) {
             return Err("missing or duplicate object id".into());
@@ -479,6 +598,8 @@ pub fn inspect(s: Snapshot) -> Result<Report, String> {
             }
         }
         let mut fids = BTreeSet::new();
+        let start = fs.len();
+        let mut seen_faces = BTreeMap::<[usize; 3], usize>::new();
         let mut edges = BTreeMap::<(usize, usize), Vec<(usize, bool)>>::new();
         for (i, f) in o.faces.iter().enumerate() {
             if f.id.is_empty() || !fids.insert(&f.id) {
@@ -546,6 +667,22 @@ pub fn inspect(s: Snapshot) -> Result<Report, String> {
                 }
             }
             if topo {
+                let mut key = f.vertices;
+                key.sort_unstable();
+                if let Some(&first) = seen_faces.get(&key) {
+                    let mut q = mk("duplicate_indexed_face");
+                    q.other_object_id = Some(o.id.clone());
+                    q.other_face_id = Some(o.faces[first].id.clone());
+                    q.other_component_id = o.faces[first].component_id.clone();
+                    q.other_vertex_ids = o.faces[first]
+                        .vertices
+                        .iter()
+                        .map(|&i| o.vertices[i].id.clone())
+                        .collect();
+                    r.add(q);
+                } else {
+                    seen_faces.insert(key, i);
+                }
                 for j in 0..3 {
                     let a = f.vertices[j];
                     let b = f.vertices[(j + 1) % 3];
@@ -561,6 +698,9 @@ pub fn inspect(s: Snapshot) -> Result<Report, String> {
                 t,
                 idx: f.vertices,
             });
+        }
+        if let Some(c) = r.components.as_mut() {
+            indexed_components(o, &fs[start..], c);
         }
         for ((a, b), e) in edges {
             let k = if e.len() == 1 {
@@ -589,14 +729,56 @@ pub fn inspect(s: Snapshot) -> Result<Report, String> {
         }
     }
     r.evaluated_valid_faces = fs.len();
-    if pair {
-        for i in 0..fs.len() {
-            for j in i + 1..fs.len() {
+    if pair || broad {
+        let boxes: Vec<_> = fs
+            .iter()
+            .map(|f| {
+                let (min, max) = bounds(f.t);
+                spatial::Aabb { min, max }
+            })
+            .collect();
+        let candidates = spatial::sweep_pairs(&boxes, eps)?;
+        let examples = if broad {
+            candidates
+                .pairs
+                .iter()
+                .take(LIMIT)
+                .map(|&(i, j)| {
+                    let a = &fs[i];
+                    let b = &fs[j];
+                    let oa = &s.objects[a.object];
+                    let ob = &s.objects[b.object];
+                    CandidatePair {
+                        object_id: oa.id.clone(),
+                        face_id: oa.faces[a.face].id.clone(),
+                        component_id: oa.faces[a.face].component_id.clone(),
+                        vertex_ids: a.idx.iter().map(|&i| oa.vertices[i].id.clone()).collect(),
+                        other_object_id: ob.id.clone(),
+                        other_face_id: ob.faces[b.face].id.clone(),
+                        other_component_id: ob.faces[b.face].component_id.clone(),
+                        other_vertex_ids: b
+                            .idx
+                            .iter()
+                            .map(|&i| ob.vertices[i].id.clone())
+                            .collect(),
+                    }
+                })
+                .collect()
+        } else {
+            vec![]
+        };
+        r.broad_phase = Some(BroadPhaseReport {
+            input_valid_faces: fs.len(),
+            candidate_pair_count: candidates.pairs.len(),
+            active_pair_tests: candidates.active_pair_tests,
+            sweep_axis: candidates.axis,
+            examples_truncated: broad && candidates.pairs.len() > LIMIT,
+            examples,
+        });
+        if pair {
+            for (i, j) in candidates.pairs {
                 let a = &fs[i];
                 let b = &fs[j];
-                if !near(a.t, b.t, eps) {
-                    continue;
-                }
                 r.pairs_checked += 1;
                 let shared: Vec<_> = if a.object == b.object {
                     a.idx
@@ -656,8 +838,10 @@ pub fn inspect(s: Snapshot) -> Result<Report, String> {
         }
     }
     if r.input_faces == 0 {
-        for status in r.checks.values_mut() {
-            *status = "unsupported_empty_mesh";
+        for (check, status) in &mut r.checks {
+            if *check != Check::Topology || r.input_vertices == 0 {
+                *status = "unsupported_empty_mesh";
+            }
         }
     }
     if normals {

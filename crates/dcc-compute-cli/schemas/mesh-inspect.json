@@ -30,7 +30,8 @@
         "enum": [
           "topology",
           "normals",
-          "static_contact"
+          "static_contact",
+          "broad_phase"
         ]
       },
       "minItems": 1,

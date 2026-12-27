@@ -17,7 +17,7 @@ The SDK entry is `dcc_compute_mesh::inspect(Snapshot)`. A snapshot includes:
   corner normals, and the adapter-reported transform determinant (negative
   determinant is separate from normal disagreement).
 - `checks` optionally selects a nonempty, unique list of `topology`, `normals`,
-  and `static_contact` (defaults to all three).
+  `static_contact`, and `broad_phase` (defaults to the original three; broad-phase candidate examples are opt-in).
 
 Each result echoes schema, space, unit, tolerance and revision, lists
 per-check reference coverage (including partial invalid geometry, missing or
@@ -28,13 +28,31 @@ partial/unsupported, and a positive-angle smooth corner normal is not flagged
 merely because it differs from the face normal. Boundary edges are diagnostic
 for an open mesh, not universally an error.
 
+Topology also reports exact original-index connected components (sharing a
+vertex connects faces; no welding of equal positions), isolated vertices,
+and duplicate indexed triangles regardless of winding. Invalid and
+degenerate faces do not participate in the valid-topology components.
+The component representative is the smallest original vertex ID in that
+component; each returned component includes exact counts and up to 16
+original vertex/face ID examples. At most 100 component details are returned
+with full component and isolated-vertex counts and explicit truncation.
+An indexed duplicate reports both original face IDs and is not removed.
+
 The contact predicate distinguishes proper noncoplanar surface crossing,
 touch, coplanar positive-area overlap, expected indexed adjacent contact
 and uncertain near-degenerate results. It is ordinary double-precision
-reference arithmetic, not robust exact predicates. The pair-work limit is
-2,000 input faces (4 million squared work bound), only when static contact
-is selected. No volume containment, signed penetration depth, topology repair,
-BVH, arbitrary meshes at production scale, or collision dynamics is provided.
+reference arithmetic, not robust exact predicates. The same deterministic AABB sweep is used by static contact and the separately
+selectable broad phase. It selects the axis with greatest box-center spread,
+sorts original face indices and returns exactly the inclusive tolerance-padded
+AABB candidate pairs in source order. The broad-phase receipt reports candidate
+count, active-pair tests, sweep axis, and (if requested) up to 100 exact face-pair
+ID examples. A candidate is **not** a contact or a penetration; broad-phase alone
+does not run the narrow-phase predicate. Active pair testing is capped at two
+million and refuses incomplete results; sparse inputs can exceed the previous
+2,000-face limit. Dense or adverse scenes remain quadratic. The public Rust
+`spatial::sweep_pairs` can be reused for independent AABBs, and accepts padding
+in the same units as its input boxes. No BVH or nearest-point index is claimed. No volume containment, signed penetration depth, topology repair, arbitrary
+meshes at production scale, or collision dynamics is provided.
 
 ## Temporal: mesh swept
 
