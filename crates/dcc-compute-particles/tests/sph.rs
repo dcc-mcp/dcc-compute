@@ -1,4 +1,5 @@
 use dcc_compute_particles::{
+    checkpoint::{evaluate_hydrostatic_profile, SphCheckpoint, CHECKPOINT_UNITS_SI},
     sph::{
         cubic_spline_grad_w, cubic_spline_w, tait_pressure, DensityEstimationMode, DomainBounds,
         NeighborStorageMode, SphParams, SphState,
@@ -368,212 +369,6 @@ fn continuity_handles_rest_state_compression_and_invariants() {
     }
 }
 
-/// Deterministic checkpoint schema carried across fresh-process resume.
-/// Uses `f64::to_bits()` so serialization is bit-exact without extra dev-dependencies.
-struct WaterColumnCheckpoint {
-    units: String,
-    time_s: f64,
-    step_index: u64,
-    density_mode: DensityEstimationMode,
-    params: SphParams,
-    bounds: DomainBounds,
-    state: SphState,
-}
-
-fn fmt_f64(v: f64) -> String {
-    format!("{:016x}", v.to_bits())
-}
-
-fn parse_f64(s: &str) -> f64 {
-    f64::from_bits(u64::from_str_radix(s, 16).expect("valid hex f64 bits"))
-}
-
-fn write_checkpoint(path: &std::path::Path, cp: &WaterColumnCheckpoint) {
-    use std::fmt::Write as _;
-    let mut out = String::new();
-    let mode_tag = match cp.density_mode {
-        DensityEstimationMode::Baseline => "baseline",
-        DensityEstimationMode::Continuity => "continuity",
-    };
-    writeln!(out, "units={}", cp.units).unwrap();
-    writeln!(out, "time_s={}", fmt_f64(cp.time_s)).unwrap();
-    writeln!(out, "step_index={}", cp.step_index).unwrap();
-    writeln!(out, "density_mode={mode_tag}").unwrap();
-    writeln!(
-        out,
-        "params={} {} {} {} {} {} {} {} {} {} {} {} {}",
-        fmt_f64(cp.params.smoothing_length_m),
-        fmt_f64(cp.params.rest_density_kg_m3),
-        fmt_f64(cp.params.particle_mass_kg),
-        fmt_f64(cp.params.eos_stiffness_pa),
-        fmt_f64(cp.params.eos_gamma),
-        fmt_f64(cp.params.speed_of_sound_m_s),
-        fmt_f64(cp.params.viscosity_alpha),
-        fmt_f64(cp.params.gravity_m_s2[0]),
-        fmt_f64(cp.params.gravity_m_s2[1]),
-        fmt_f64(cp.params.gravity_m_s2[2]),
-        fmt_f64(cp.params.dt_s),
-        fmt_f64(cp.params.wall_restitution),
-        cp.params.max_directed_pairs,
-    )
-    .unwrap();
-    writeln!(
-        out,
-        "bounds={} {} {} {} {} {}",
-        fmt_f64(cp.bounds.min_m[0]),
-        fmt_f64(cp.bounds.min_m[1]),
-        fmt_f64(cp.bounds.min_m[2]),
-        fmt_f64(cp.bounds.max_m[0]),
-        fmt_f64(cp.bounds.max_m[1]),
-        fmt_f64(cp.bounds.max_m[2]),
-    )
-    .unwrap();
-    writeln!(out, "count={}", cp.state.particles.len()).unwrap();
-    for i in 0..cp.state.particles.len() {
-        let p = cp.state.particles[i];
-        let v = cp.state.velocities_m_s[i];
-        let a = cp.state.accelerations_m_s2[i];
-        writeln!(
-            out,
-            "p={} {} {} {} {} {} {} {} {} {} {} {} {} {}",
-            p.id,
-            fmt_f64(p.position_m[0]),
-            fmt_f64(p.position_m[1]),
-            fmt_f64(p.position_m[2]),
-            fmt_f64(v[0]),
-            fmt_f64(v[1]),
-            fmt_f64(v[2]),
-            fmt_f64(cp.state.densities_kg_m3[i]),
-            fmt_f64(cp.state.pressures_pa[i]),
-            fmt_f64(a[0]),
-            fmt_f64(a[1]),
-            fmt_f64(a[2]),
-            u8::from(cp.state.is_boundary_layer[i]),
-            i,
-        )
-        .unwrap();
-    }
-    std::fs::write(path, out).expect("write checkpoint");
-}
-
-fn read_checkpoint(path: &std::path::Path) -> WaterColumnCheckpoint {
-    let text = std::fs::read_to_string(path).expect("read checkpoint");
-    let mut lines = text.lines();
-    let units = lines
-        .next()
-        .unwrap()
-        .strip_prefix("units=")
-        .unwrap()
-        .to_string();
-    assert_eq!(units, "SI_m_kg_s", "unexpected checkpoint units: {units}");
-    let time_s = parse_f64(lines.next().unwrap().strip_prefix("time_s=").unwrap());
-    let step_index: u64 = lines
-        .next()
-        .unwrap()
-        .strip_prefix("step_index=")
-        .unwrap()
-        .parse()
-        .unwrap();
-    let density_mode = match lines.next().unwrap().strip_prefix("density_mode=").unwrap() {
-        "baseline" => DensityEstimationMode::Baseline,
-        "continuity" => DensityEstimationMode::Continuity,
-        other => panic!("unknown density_mode: {other}"),
-    };
-    let ps: Vec<&str> = lines
-        .next()
-        .unwrap()
-        .strip_prefix("params=")
-        .unwrap()
-        .split_whitespace()
-        .collect();
-    assert_eq!(ps.len(), 13, "expected 13 param columns, got {}", ps.len());
-    let params = SphParams {
-        smoothing_length_m: parse_f64(ps[0]),
-        rest_density_kg_m3: parse_f64(ps[1]),
-        particle_mass_kg: parse_f64(ps[2]),
-        eos_stiffness_pa: parse_f64(ps[3]),
-        eos_gamma: parse_f64(ps[4]),
-        speed_of_sound_m_s: parse_f64(ps[5]),
-        viscosity_alpha: parse_f64(ps[6]),
-        gravity_m_s2: [parse_f64(ps[7]), parse_f64(ps[8]), parse_f64(ps[9])],
-        dt_s: parse_f64(ps[10]),
-        wall_restitution: parse_f64(ps[11]),
-        max_directed_pairs: ps[12].parse().unwrap(),
-    };
-    let bs: Vec<&str> = lines
-        .next()
-        .unwrap()
-        .strip_prefix("bounds=")
-        .unwrap()
-        .split_whitespace()
-        .collect();
-    assert_eq!(bs.len(), 6, "expected 6 bound columns, got {}", bs.len());
-    let bounds = DomainBounds {
-        min_m: [parse_f64(bs[0]), parse_f64(bs[1]), parse_f64(bs[2])],
-        max_m: [parse_f64(bs[3]), parse_f64(bs[4]), parse_f64(bs[5])],
-    };
-    let count: usize = lines
-        .next()
-        .unwrap()
-        .strip_prefix("count=")
-        .unwrap()
-        .parse()
-        .unwrap();
-    let mut particles = Vec::with_capacity(count);
-    let mut velocities_m_s = Vec::with_capacity(count);
-    let mut densities_kg_m3 = Vec::with_capacity(count);
-    let mut pressures_pa = Vec::with_capacity(count);
-    let mut accelerations_m_s2 = Vec::with_capacity(count);
-    let mut is_boundary_layer = Vec::with_capacity(count);
-    for i in 0..count {
-        let cols: Vec<&str> = lines
-            .next()
-            .unwrap()
-            .strip_prefix("p=")
-            .unwrap()
-            .split_whitespace()
-            .collect();
-        assert_eq!(
-            cols.len(),
-            14,
-            "expected 14 particle columns at index {i}, got {}",
-            cols.len()
-        );
-        let col_idx: usize = cols[13].parse().unwrap();
-        assert_eq!(
-            col_idx, i,
-            "checkpoint particle index mismatch: expected {i}, got {col_idx}"
-        );
-        particles.push(Particle {
-            id: cols[0].parse().unwrap(),
-            position_m: [parse_f64(cols[1]), parse_f64(cols[2]), parse_f64(cols[3])],
-        });
-        velocities_m_s.push([parse_f64(cols[4]), parse_f64(cols[5]), parse_f64(cols[6])]);
-        densities_kg_m3.push(parse_f64(cols[7]));
-        pressures_pa.push(parse_f64(cols[8]));
-        accelerations_m_s2.push([parse_f64(cols[9]), parse_f64(cols[10]), parse_f64(cols[11])]);
-        is_boundary_layer.push(cols[12] == "1");
-    }
-    WaterColumnCheckpoint {
-        units,
-        time_s,
-        step_index,
-        density_mode,
-        params,
-        bounds,
-        state: SphState {
-            particles,
-            velocities_m_s,
-            densities_kg_m3,
-            pressures_pa,
-            accelerations_m_s2,
-            is_boundary_layer,
-            density_mode,
-            step_index,
-        },
-    }
-}
-
 fn water_column_fixture(
     nx: usize,
     ny: usize,
@@ -629,7 +424,8 @@ fn water_column_gravity_wall_and_fresh_process_resume() {
         std::env::var("DCC_COMPUTE_RESUME_STEPS"),
     ) {
         let rem: u64 = rem_str.parse().expect("valid remaining step count");
-        let mut cp = read_checkpoint(std::path::Path::new(&in_path));
+        let mut cp =
+            SphCheckpoint::read_from_path(std::path::Path::new(&in_path)).expect("read checkpoint");
         for _ in 0..rem {
             let report = cp
                 .state
@@ -639,7 +435,8 @@ fn water_column_gravity_wall_and_fresh_process_resume() {
             cp.step_index = report.step_index;
             cp.time_s += cp.params.dt_s;
         }
-        write_checkpoint(std::path::Path::new(&out_path), &cp);
+        cp.write_to_path(std::path::Path::new(&out_path))
+            .expect("write checkpoint");
         return;
     }
 
@@ -713,29 +510,38 @@ fn water_column_gravity_wall_and_fresh_process_resume() {
         .map(|p| p.position_m[1])
         .fold(f64::NEG_INFINITY, f64::max);
     let free_surface_drift_m = final_top_y - initial_top_y;
-    assert!(free_surface_drift_m.is_finite());
+    assert!(
+        free_surface_drift_m.is_finite() && free_surface_drift_m.abs() < 0.15,
+        "free surface drift out of bounds: {free_surface_drift_m}"
+    );
+    assert!(
+        max_penetration_seen.is_finite() && max_penetration_seen < 0.001,
+        "boundary penetration exceeded tight bound: {max_penetration_seen}"
+    );
 
-    // Pressure vs depth check: bottom-half mean pressure vs top-half mean pressure.
+    // Analytical hydrostatic profile comparison: p_exact(y) = rho_0 * |g_y| * (final_top_y - y).
     let mid_y = 0.5 * (initial_top_y + 0.5 * spacing);
-    let (mut bot_p, mut bot_n, mut top_p, mut top_n) = (0.0, 0usize, 0.0, 0usize);
-    for (p, &pr) in continuous_stream
-        .particles
-        .iter()
-        .zip(continuous_stream.pressures_pa.iter())
-    {
-        if p.position_m[1] < mid_y {
-            bot_p += pr;
-            bot_n += 1;
-        } else {
-            top_p += pr;
-            top_n += 1;
-        }
-    }
-    assert!(bot_n > 0 && top_n > 0);
-    let bot_mean_p = bot_p / bot_n as f64;
-    let top_mean_p = top_p / top_n as f64;
+    let hydro = evaluate_hydrostatic_profile(&continuous_stream, &params, final_top_y, mid_y)
+        .expect("hydrostatic profile evaluation");
+    assert!(hydro.bottom_half_count > 0 && hydro.top_half_count > 0);
+    let bot_mean_p = hydro.bottom_mean_pressure_pa;
+    let top_mean_p = hydro.top_mean_pressure_pa;
     println!(
         "water_column metrics: steps={total_steps} initial_top_y={initial_top_y:.6} final_top_y={final_top_y:.6} max_y_seen={max_y_seen:.6} free_surface_drift_m={free_surface_drift_m:.6} max_penetration_m={max_penetration_seen:.6} bot_mean_p_pa={bot_mean_p:.6} top_mean_p_pa={top_mean_p:.6} stream_csr_bit_exact=true"
+    );
+    println!(
+        "water_column hydrostatic_vs_analytical: surface_y_m={:.6} mae_pa={:.6} max_abs_err_pa={:.6} rmse_pa={:.6} mean_rel_err={:.6}",
+        hydro.surface_y_m,
+        hydro.mean_abs_error_pa,
+        hydro.max_abs_error_pa,
+        hydro.rmse_pa,
+        hydro.mean_rel_error
+    );
+    assert!(
+        hydro.mean_abs_error_pa.is_finite()
+            && hydro.max_abs_error_pa.is_finite()
+            && hydro.rmse_pa.is_finite(),
+        "hydrostatic error metrics must be finite"
     );
     assert!(
         bot_mean_p > 0.0 && bot_mean_p > top_mean_p,
@@ -767,16 +573,14 @@ fn water_column_gravity_wall_and_fresh_process_resume() {
     let cp_in = tmp.join(format!("dcc_compute_sph_resume_in_{pid}.txt"));
     let cp_out = tmp.join(format!("dcc_compute_sph_resume_out_{pid}.txt"));
     let _guard = TempFileGuard(vec![cp_in.clone(), cp_out.clone()]);
-    let checkpoint = WaterColumnCheckpoint {
-        units: "SI_m_kg_s".into(),
-        time_s: split_step as f64 * params.dt_s,
-        step_index: split_step,
-        density_mode: DensityEstimationMode::Continuity,
+    let checkpoint = SphCheckpoint::new(
+        split_step as f64 * params.dt_s,
         params,
         bounds,
-        state: first_half.clone(),
-    };
-    write_checkpoint(&cp_in, &checkpoint);
+        first_half.clone(),
+    )
+    .expect("build valid checkpoint");
+    checkpoint.write_to_path(&cp_in).expect("write checkpoint");
 
     let exe = std::env::current_exe().expect("current test executable");
     let status = std::process::Command::new(exe)
@@ -793,12 +597,12 @@ fn water_column_gravity_wall_and_fresh_process_resume() {
         .expect("spawn fresh resume process");
     assert!(status.success(), "fresh resume process failed: {status}");
 
-    let resumed = read_checkpoint(&cp_out);
+    let resumed = SphCheckpoint::read_from_path(&cp_out).expect("read resumed checkpoint");
     let mut expected_time_s = split_step as f64 * params.dt_s;
     for _ in 0..(total_steps - split_step) {
         expected_time_s += params.dt_s;
     }
-    assert_eq!(resumed.units, "SI_m_kg_s");
+    assert_eq!(resumed.units, CHECKPOINT_UNITS_SI);
     assert_eq!(resumed.time_s.to_bits(), expected_time_s.to_bits());
     assert_eq!(resumed.density_mode, DensityEstimationMode::Continuity);
     assert_eq!(resumed.step_index, total_steps);
@@ -847,4 +651,100 @@ fn water_column_gravity_wall_and_fresh_process_resume() {
         "negative control failed: resetting density to rho_0 should diverge, max_rho_diff={max_rho_diff}"
     );
     println!("water_column negative_control: max_rho_diff={max_rho_diff:.6e}");
+}
+
+fn sample_checkpoint() -> SphCheckpoint {
+    let (particles, velocities, params, bounds) = water_column_fixture(2, 2, 2, 0.05);
+    let state = SphState::new(particles, velocities, &params)
+        .unwrap()
+        .with_density_mode(DensityEstimationMode::Continuity);
+    SphCheckpoint::new(0.01, params, bounds, state).expect("valid sample checkpoint")
+}
+
+#[test]
+fn checkpoint_rejects_invalid_units() {
+    let mut cp = sample_checkpoint();
+    cp.units = "cm_g_s".to_string();
+    assert!(cp.validate().is_err());
+
+    let valid_text = sample_checkpoint().to_text().unwrap();
+    let bad_text = valid_text.replacen("units=SI_m_kg_s", "units=imperial", 1);
+    assert!(SphCheckpoint::from_text(&bad_text).is_err());
+}
+
+#[test]
+fn checkpoint_rejects_truncated_and_misaligned_columns() {
+    let text = sample_checkpoint().to_text().unwrap();
+
+    // Truncated particle row (missing trailing index column).
+    let truncated_row: String = text
+        .lines()
+        .map(|line| {
+            if line.starts_with("p=") {
+                line.rsplit_once(' ').unwrap().0.to_string()
+            } else {
+                line.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(SphCheckpoint::from_text(&truncated_row).is_err());
+
+    // Misaligned row index (first row says index 99 instead of 0).
+    let mut replaced = false;
+    let misaligned_idx: String = text
+        .lines()
+        .map(|line| {
+            if !replaced && line.starts_with("p=") {
+                replaced = true;
+                let (head, _) = line.rsplit_once(' ').unwrap();
+                format!("{head} 99")
+            } else {
+                line.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(SphCheckpoint::from_text(&misaligned_idx).is_err());
+
+    // Truncated params line.
+    let bad_params: String = text
+        .lines()
+        .map(|line| {
+            if line.starts_with("params=") {
+                line.rsplit_once(' ').unwrap().0.to_string()
+            } else {
+                line.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(SphCheckpoint::from_text(&bad_params).is_err());
+}
+
+#[test]
+fn checkpoint_rejects_nan_and_inf() {
+    let mut nan_cp = sample_checkpoint();
+    nan_cp.state.densities_kg_m3[0] = f64::NAN;
+    assert!(nan_cp.validate().is_err());
+
+    let mut inf_cp = sample_checkpoint();
+    inf_cp.state.pressures_pa[0] = f64::INFINITY;
+    assert!(inf_cp.validate().is_err());
+
+    let valid_text = sample_checkpoint().to_text().unwrap();
+    let nan_hex = format!("{:016x}", f64::NAN.to_bits());
+    let inf_hex = format!("{:016x}", f64::INFINITY.to_bits());
+    let time_hex = format!("{:016x}", 0.01f64.to_bits());
+    assert!(SphCheckpoint::from_text(&valid_text.replace(&time_hex, &nan_hex)).is_err());
+    assert!(SphCheckpoint::from_text(&valid_text.replace(&time_hex, &inf_hex)).is_err());
+}
+
+#[test]
+fn checkpoint_rejects_density_mode_mismatch() {
+    let mut cp = sample_checkpoint();
+    cp.density_mode = DensityEstimationMode::Baseline;
+    // state.density_mode is still Continuity
+    assert!(cp.validate().is_err());
+    assert!(cp.to_text().is_err());
 }
