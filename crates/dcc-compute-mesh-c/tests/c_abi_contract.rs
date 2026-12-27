@@ -7,7 +7,8 @@ use dcc_compute_mesh_c::{
     DCC_COMPUTE_MESH_C_ABI_VERSION, DCC_COMPUTE_MESH_C_ERR_ABI_VERSION_MISMATCH,
     DCC_COMPUTE_MESH_C_ERR_INPUT_TOO_LARGE, DCC_COMPUTE_MESH_C_ERR_INVALID_INPUT,
     DCC_COMPUTE_MESH_C_ERR_INVALID_JSON, DCC_COMPUTE_MESH_C_ERR_INVALID_UTF8,
-    DCC_COMPUTE_MESH_C_ERR_NULL_POINTER, DCC_COMPUTE_MESH_C_MAX_INPUT_BYTES, DCC_COMPUTE_MESH_C_OK,
+    DCC_COMPUTE_MESH_C_ERR_NULL_POINTER, DCC_COMPUTE_MESH_C_MAX_ID_BYTES,
+    DCC_COMPUTE_MESH_C_MAX_INPUT_BYTES, DCC_COMPUTE_MESH_C_MAX_OBJECTS, DCC_COMPUTE_MESH_C_OK,
 };
 use serde_json::{json, Value};
 
@@ -187,5 +188,111 @@ fn rejects_abi_mismatch_null_empty_oversized_malformed_utf8_and_schema() {
     let err: Value = serde_json::from_slice(&read_buffer(&out)).unwrap();
     assert_eq!(err["ok"], false);
     assert_eq!(err["error_code"], "invalid_or_unsupported_input");
+    unsafe { dcc_compute_mesh_c_buffer_free(&mut out) };
+}
+
+#[test]
+fn rejects_amplified_ids_and_object_count_bounds() {
+    // Boundary: exact MAX_ID_BYTES succeeds, MAX_ID_BYTES + 1 is rejected.
+    let exact_id = "a".repeat(DCC_COMPUTE_MESH_C_MAX_ID_BYTES);
+    let over_id = "b".repeat(DCC_COMPUTE_MESH_C_MAX_ID_BYTES + 1);
+    let mk_payload = |obj_id: &str, rev: &str, vert_count: usize| -> Vec<u8> {
+        let vertices: Vec<Value> = (0..vert_count)
+            .map(|i| json!({"id": format!("v{i}"), "position": [i as f64, 0.0, 0.0]}))
+            .collect();
+        serde_json::to_vec(&json!({
+            "schema_version": 1,
+            "coordinate_space": "world",
+            "revision": rev,
+            "unit": "meters",
+            "tolerance_m": 1e-6,
+            "checks": ["topology"],
+            "objects": [{
+                "id": obj_id,
+                "transform_determinant": 1.0,
+                "vertices": vertices,
+                "faces": []
+            }]
+        }))
+        .unwrap()
+    };
+
+    let mut out = DccComputeMeshCBuffer::empty();
+    let ok_payload = mk_payload(&exact_id, &exact_id, 1);
+    let rc = unsafe {
+        dcc_compute_mesh_c_inspect_json(
+            DCC_COMPUTE_MESH_C_ABI_VERSION,
+            ok_payload.as_ptr(),
+            ok_payload.len(),
+            &mut out,
+        )
+    };
+    assert_eq!(rc, DCC_COMPUTE_MESH_C_OK);
+    unsafe { dcc_compute_mesh_c_buffer_free(&mut out) };
+
+    // P1 regression: 32 KiB object ID + 100 isolated vertices would amplify ~91x.
+    let amplified_id = "x".repeat(32 * 1024);
+    let amplified_payload = mk_payload(&amplified_id, "rev-1", 100);
+    let rc = unsafe {
+        dcc_compute_mesh_c_inspect_json(
+            DCC_COMPUTE_MESH_C_ABI_VERSION,
+            amplified_payload.as_ptr(),
+            amplified_payload.len(),
+            &mut out,
+        )
+    };
+    assert_eq!(rc, DCC_COMPUTE_MESH_C_ERR_INPUT_TOO_LARGE);
+    let err: Value = serde_json::from_slice(&read_buffer(&out)).unwrap();
+    assert_eq!(err["ok"], false);
+    assert_eq!(err["error_code"], "input_too_large");
+    unsafe { dcc_compute_mesh_c_buffer_free(&mut out) };
+
+    // Off-by-one checks on object id and revision.
+    for payload in [
+        mk_payload(&over_id, "rev-1", 1),
+        mk_payload("obj-1", &over_id, 1),
+    ] {
+        let rc = unsafe {
+            dcc_compute_mesh_c_inspect_json(
+                DCC_COMPUTE_MESH_C_ABI_VERSION,
+                payload.as_ptr(),
+                payload.len(),
+                &mut out,
+            )
+        };
+        assert_eq!(rc, DCC_COMPUTE_MESH_C_ERR_INPUT_TOO_LARGE);
+        unsafe { dcc_compute_mesh_c_buffer_free(&mut out) };
+    }
+
+    // Object count bound: MAX_OBJECTS + 1 is rejected.
+    let many_objects: Vec<Value> = (0..=DCC_COMPUTE_MESH_C_MAX_OBJECTS)
+        .map(|i| {
+            json!({
+                "id": format!("o{i}"),
+                "transform_determinant": 1.0,
+                "vertices": [],
+                "faces": []
+            })
+        })
+        .collect();
+    let payload = serde_json::to_vec(&json!({
+        "schema_version": 1,
+        "coordinate_space": "world",
+        "revision": "rev-1",
+        "unit": "meters",
+        "tolerance_m": 1e-6,
+        "checks": ["topology"],
+        "objects": many_objects
+    }))
+    .unwrap();
+    let rc = unsafe {
+        dcc_compute_mesh_c_inspect_json(
+            DCC_COMPUTE_MESH_C_ABI_VERSION,
+            payload.as_ptr(),
+            payload.len(),
+            &mut out,
+        )
+    };
+    assert_eq!(rc, DCC_COMPUTE_MESH_C_ERR_INPUT_TOO_LARGE);
     unsafe { dcc_compute_mesh_c_buffer_free(&mut out) };
 }
