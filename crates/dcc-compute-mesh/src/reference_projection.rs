@@ -187,10 +187,18 @@ pub struct ReferenceProjectionReport {
     pub read_only: bool,
 }
 
+/// Maximum allowed pixel count (`width * height`) for projection buffers to bound memory use.
+pub const MAX_IMAGE_PIXELS: usize = 4096 * 4096;
+
 fn rasterize_mask(spec: &MaskSpec, width: u32, height: u32) -> Result<Vec<bool>, String> {
     let total = (width as usize)
         .checked_mul(height as usize)
         .ok_or_else(|| "image dimensions overflow".to_string())?;
+    if total > MAX_IMAGE_PIXELS {
+        return Err(format!(
+            "image dimensions {width}x{height} ({total} pixels) exceed maximum allowed {MAX_IMAGE_PIXELS} pixels"
+        ));
+    }
     let mut out = vec![false; total];
     match spec {
         MaskSpec::Bboxes { boxes } => {
@@ -362,18 +370,27 @@ pub fn project_reference(
             message: "Camera calibration is flagged as unverified.".into(),
         });
     }
-    if let (Some(expected), Some(actual)) = (
-        input.expected_calibration_id.as_deref(),
-        cam.calibration_id.as_deref(),
-    ) {
-        if expected != actual {
-            calibration_mismatch = true;
-            uncertainty.push(UncertaintyEntry {
-                code: "calibration_id_mismatch".into(),
-                message: format!(
-                    "Expected calibration id '{expected}' does not match camera '{actual}'."
-                ),
-            });
+    if let Some(expected) = input.expected_calibration_id.as_deref() {
+        match cam.calibration_id.as_deref() {
+            Some(actual) if actual == expected => {}
+            Some(actual) => {
+                calibration_mismatch = true;
+                uncertainty.push(UncertaintyEntry {
+                    code: "calibration_id_mismatch".into(),
+                    message: format!(
+                        "Expected calibration id '{expected}' does not match camera '{actual}'."
+                    ),
+                });
+            }
+            None => {
+                calibration_mismatch = true;
+                uncertainty.push(UncertaintyEntry {
+                    code: "calibration_id_missing".into(),
+                    message: format!(
+                        "Expected calibration id '{expected}' but camera calibration_id is missing."
+                    ),
+                });
+            }
         }
     }
 
@@ -440,7 +457,11 @@ pub fn project_reference(
                 let w1 = edge_fn(p2, p0, [px, py]) / area;
                 let w2 = edge_fn(p0, p1, [px, py]) / area;
                 if w0 >= -1e-9 && w1 >= -1e-9 && w2 >= -1e-9 {
-                    let z = w0 * z0 + w1 * z1 + w2 * z2;
+                    let inv_z = w0 / z0 + w1 / z1 + w2 / z2;
+                    if !inv_z.is_finite() || inv_z <= 0.0 {
+                        continue;
+                    }
+                    let z = 1.0 / inv_z;
                     let idx = y as usize * input.image_width as usize + x as usize;
                     if z < depth_buf[idx] {
                         depth_buf[idx] = z;
@@ -513,7 +534,7 @@ pub fn project_reference(
         None
     };
 
-    if reference_pixels > 0 && candidate_pixels > 0 {
+    if reference_pixels > 0 && (candidate_pixels > 0 || !input.candidate_faces.is_empty()) {
         if let Some(iou) = geometry_iou {
             if iou < input.mismatch_iou_threshold {
                 calibration_mismatch = true;
@@ -830,5 +851,107 @@ mod tests {
         assert!(!r.landmarks[1].scored);
         assert!((r.mean_reprojection_error_px.unwrap() - 2.0).abs() < 1e-6);
         assert!((r.max_reprojection_error_px.unwrap() - 2.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn off_screen_wrong_camera_without_calibration_id_change_flags_mismatch() {
+        let mut inp = base_input(quad_faces(30., 30., 70., 70., "10", "11"));
+        if let Some(cam) = inp.camera.as_mut() {
+            cam.position[0] += 80.0;
+        }
+        let r = project_reference(inp).unwrap();
+        assert_eq!(r.candidate_pixels, 0);
+        assert_eq!(r.geometry_iou, Some(0.0));
+        assert_eq!(r.status, "calibration_mismatch");
+        assert_eq!(r.calibration_status, "calibration_mismatch");
+        assert!(r
+            .uncertainty
+            .iter()
+            .any(|u| u.code == "calibration_mismatch"));
+    }
+
+    #[test]
+    fn missing_camera_calibration_id_flags_mismatch_when_expected_is_set() {
+        let mut inp = base_input(quad_faces(30., 30., 70., 70., "10", "11"));
+        if let Some(cam) = inp.camera.as_mut() {
+            cam.calibration_id = None;
+        }
+        let r = project_reference(inp).unwrap();
+        assert_eq!(r.status, "calibration_mismatch");
+        assert_eq!(r.calibration_status, "calibration_mismatch");
+        assert!(r
+            .uncertainty
+            .iter()
+            .any(|u| u.code == "calibration_id_missing"));
+    }
+
+    #[test]
+    fn oversized_image_dimensions_are_rejected() {
+        let mut inp = base_input(Vec::new());
+        inp.image_width = 10_000;
+        inp.image_height = 10_000;
+        let err = project_reference(inp).unwrap_err();
+        assert!(err.contains("exceed maximum allowed"));
+    }
+
+    #[test]
+    fn perspective_correct_depth_resolves_slanted_occlusion() {
+        // Camera at origin looking down +z.
+        // Slanted triangle runs from z=1 (left, x=-1) to z=10 (right, x=1).
+        // Under perspective, x/z at screen center (x_ndc = 0 => u = 50) gives z = 20/11 ≈ 1.818.
+        // Under linear screen-space interpolation of z, center would wrongly be (1 + 10)/2 = 5.5.
+        // Place a flat occluder quad at z = 3.0 covering the center pixel.
+        // The slanted triangle must WIN at the center pixel (1.818 < 3.0).
+        let cam = Camera {
+            focal_px: [50.0, 50.0],
+            principal_px: [50.0, 50.0],
+            position: [0.0, 0.0, 0.0],
+            right: [1.0, 0.0, 0.0],
+            up: [0.0, -1.0, 0.0],
+            forward: [0.0, 0.0, 1.0],
+            calibration_id: Some("cam-persp".into()),
+        };
+        let slanted = ProjectedFaceInput {
+            object_id: "obj".into(),
+            face_id: "slanted".into(),
+            component_id: None,
+            vertices: [[-1.0, -1.0, 1.0], [-1.0, 1.0, 1.0], [10.0, 0.0, 10.0]],
+            is_backface: Some(false),
+        };
+        let mut flat = quad_faces(-2.0, -2.0, 2.0, 2.0, "flat-a", "flat-b");
+        for f in &mut flat {
+            for v in &mut f.vertices {
+                v[2] = 3.0;
+            }
+            f.is_backface = Some(false);
+        }
+        let mut faces = vec![slanted];
+        faces.extend(flat);
+
+        let inp = ReferenceProjectionInput {
+            schema_version: 1,
+            revision: "rev-persp".into(),
+            unit: Unit::Meters,
+            image_width: 100,
+            image_height: 100,
+            camera: Some(cam),
+            scale_known: true,
+            camera_calibrated: true,
+            expected_calibration_id: Some("cam-persp".into()),
+            reference_mask: MaskSpec::Bboxes {
+                boxes: vec![[50, 50, 51, 51]],
+            },
+            occluded_mask: None,
+            candidate_appearance_id: None,
+            reference_appearance_id: None,
+            landmarks: Vec::new(),
+            candidate_faces: faces,
+            assumptions: Vec::new(),
+            provenance: None,
+            mismatch_iou_threshold: 0.05,
+        };
+        let r = project_reference(inp).unwrap();
+        // Slanted face wins over flat face at center (extra pixels near center are attributed to "slanted").
+        assert!(r.extra.face_ids.contains(&"slanted".to_string()));
     }
 }
