@@ -302,13 +302,38 @@ fn continuity_handles_rest_state_compression_and_invariants() {
     let pair_vel = vec![[1.0, 0.0, 0.0], [-1.0, 0.0, 0.0]];
     let mut no_grav = params;
     no_grav.gravity_m_s2 = [0.0, 0.0, 0.0];
-    let mut comp = SphState::new(pair, pair_vel, &no_grav)
+    let mut comp = SphState::new(pair.clone(), pair_vel.clone(), &no_grav)
+        .unwrap()
+        .with_density_mode(DensityEstimationMode::Continuity);
+    // evaluate() must be read-only and idempotent in Continuity mode.
+    let rho_initial = comp.densities_kg_m3.clone();
+    let r_eval1 = comp
+        .evaluate(&no_grav, None, NeighborStorageMode::Stream)
+        .unwrap();
+    let r_eval2 = comp
+        .evaluate(&no_grav, None, NeighborStorageMode::Stream)
+        .unwrap();
+    assert_eq!(comp.densities_kg_m3, rho_initial);
+    assert_eq!(
+        r_eval1.density_rel_error_mean,
+        r_eval2.density_rel_error_mean
+    );
+
+    // evaluate() + step() must match calling step() directly (no double dt integration).
+    let mut comp_direct = SphState::new(pair, pair_vel, &no_grav)
         .unwrap()
         .with_density_mode(DensityEstimationMode::Continuity);
     let r_comp = comp
-        .evaluate(&no_grav, None, NeighborStorageMode::Stream)
+        .step(&no_grav, None, NeighborStorageMode::Stream)
+        .unwrap();
+    let _r_direct = comp_direct
+        .step(&no_grav, None, NeighborStorageMode::Stream)
         .unwrap();
     assert!(r_comp.all_finite);
+    assert_eq!(comp.densities_kg_m3, comp_direct.densities_kg_m3);
+    assert_eq!(comp.pressures_pa, comp_direct.pressures_pa);
+    assert_eq!(comp.accelerations_m_s2, comp_direct.accelerations_m_s2);
+
     assert!(comp.densities_kg_m3[0] > no_grav.rest_density_kg_m3);
     assert!(comp.densities_kg_m3[1] > no_grav.rest_density_kg_m3);
     assert!(comp.pressures_pa[0] > 0.0);

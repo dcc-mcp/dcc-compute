@@ -284,12 +284,24 @@ impl SphState {
     }
 
     /// Evaluate density, pressure, and accelerations without advancing positions/velocities.
-    /// Useful for inspecting the initial rest state and verifying against an independent reference.
+    /// In [`DensityEstimationMode::Continuity`], this is read-only with respect to particle
+    /// densities (it does not integrate `drho/dt * dt`); density evolution occurs atomically
+    /// inside [`SphState::step`].
     pub fn evaluate(
         &mut self,
         params: &SphParams,
         bounds: Option<DomainBounds>,
         mode: NeighborStorageMode,
+    ) -> Result<SphStepReport, String> {
+        self.evaluate_internal(params, bounds, mode, false)
+    }
+
+    fn evaluate_internal(
+        &mut self,
+        params: &SphParams,
+        bounds: Option<DomainBounds>,
+        mode: NeighborStorageMode,
+        advance_continuity_density: bool,
     ) -> Result<SphStepReport, String> {
         params.validate()?;
         if let Some(b) = bounds {
@@ -327,7 +339,9 @@ impl SphState {
         let mut directed_neighbors = 0usize;
         let dt = params.dt_s;
 
-        // Pass 1: density and pressure
+        // Pass 1: density and pressure into temporary buffers so failures never leave partial state.
+        let mut next_densities = Vec::with_capacity(n);
+        let mut next_pressures = Vec::with_capacity(n);
         for i in 0..n {
             let p_i = self.particles[i].position_m;
             let v_i = self.velocities_m_s[i];
@@ -354,27 +368,39 @@ impl SphState {
                     rho_sum
                 }
                 DensityEstimationMode::Continuity => {
-                    let mut drho_dt = 0.0;
-                    for &nid in row {
-                        let j = resolve_row(nid)?;
-                        let p_j = self.particles[j].position_m;
-                        let v_j = self.velocities_m_s[j];
-                        let r_ij = [p_i[0] - p_j[0], p_i[1] - p_j[1], p_i[2] - p_j[2]];
-                        let v_ij = [v_i[0] - v_j[0], v_i[1] - v_j[1], v_i[2] - v_j[2]];
-                        let grad_w = cubic_spline_grad_w(r_ij, h);
-                        drho_dt +=
-                            m * (v_ij[0] * grad_w[0] + v_ij[1] * grad_w[1] + v_ij[2] * grad_w[2]);
-                    }
-                    let next_rho = self.densities_kg_m3[i] + drho_dt * dt;
-                    if !next_rho.is_finite() || next_rho <= 0.0 {
+                    let current_rho = self.densities_kg_m3[i];
+                    if !current_rho.is_finite() || current_rho <= 0.0 {
                         return Err("continuity density became non-positive or non-finite".into());
                     }
-                    next_rho
+                    if advance_continuity_density {
+                        let mut drho_dt = 0.0;
+                        for &nid in row {
+                            let j = resolve_row(nid)?;
+                            let p_j = self.particles[j].position_m;
+                            let v_j = self.velocities_m_s[j];
+                            let r_ij = [p_i[0] - p_j[0], p_i[1] - p_j[1], p_i[2] - p_j[2]];
+                            let v_ij = [v_i[0] - v_j[0], v_i[1] - v_j[1], v_i[2] - v_j[2]];
+                            let grad_w = cubic_spline_grad_w(r_ij, h);
+                            drho_dt += m
+                                * (v_ij[0] * grad_w[0] + v_ij[1] * grad_w[1] + v_ij[2] * grad_w[2]);
+                        }
+                        let next_rho = current_rho + drho_dt * dt;
+                        if !next_rho.is_finite() || next_rho <= 0.0 {
+                            return Err(
+                                "continuity density became non-positive or non-finite".into()
+                            );
+                        }
+                        next_rho
+                    } else {
+                        current_rho
+                    }
                 }
             };
-            self.densities_kg_m3[i] = rho;
-            self.pressures_pa[i] = tait_pressure(rho, params);
+            next_densities.push(rho);
+            next_pressures.push(tait_pressure(rho, params));
         }
+        self.densities_kg_m3 = next_densities;
+        self.pressures_pa = next_pressures;
 
         // Pass 2: symmetric pressure + Monaghan artificial viscosity + gravity
         let eps_r2 = 0.01 * h * h;
@@ -443,7 +469,7 @@ impl SphState {
         bounds: Option<DomainBounds>,
         mode: NeighborStorageMode,
     ) -> Result<SphStepReport, String> {
-        let _eval_report = self.evaluate(params, bounds, mode)?;
+        let _eval_report = self.evaluate_internal(params, bounds, mode, true)?;
         let dt = params.dt_s;
         let restitution = params.wall_restitution;
         let mut max_penetration = 0.0f64;
