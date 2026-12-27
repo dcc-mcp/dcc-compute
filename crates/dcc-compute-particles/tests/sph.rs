@@ -1,7 +1,7 @@
 use dcc_compute_particles::{
     sph::{
-        cubic_spline_grad_w, cubic_spline_w, tait_pressure, DomainBounds, NeighborStorageMode,
-        SphParams, SphState,
+        cubic_spline_grad_w, cubic_spline_w, tait_pressure, DensityEstimationMode, DomainBounds,
+        NeighborStorageMode, SphParams, SphState,
     },
     Particle,
 };
@@ -246,4 +246,124 @@ fn domain_wall_clamping_reports_penetration_and_validation() {
     }
     .validate()
     .is_err());
+}
+
+#[test]
+fn continuity_handles_rest_state_compression_and_invariants() {
+    let spacing = 0.05;
+    let (particles, velocities) = lattice_fixture(7, spacing);
+    let params = default_params(spacing);
+
+    let mut baseline = SphState::new(particles.clone(), velocities.clone(), &params).unwrap();
+    let r_base = baseline
+        .evaluate(&params, None, NeighborStorageMode::Stream)
+        .unwrap();
+    assert_eq!(r_base.density_mode, DensityEstimationMode::Baseline);
+    assert!(r_base.boundary_density_rel_error_max > 0.1);
+
+    let mut cont_stream = SphState::new(particles.clone(), velocities.clone(), &params)
+        .unwrap()
+        .with_density_mode(DensityEstimationMode::Continuity);
+    let mut cont_csr = SphState::new(particles, velocities, &params)
+        .unwrap()
+        .with_density_mode(DensityEstimationMode::Continuity);
+
+    let r_stream = cont_stream
+        .evaluate(&params, None, NeighborStorageMode::Stream)
+        .unwrap();
+    let r_csr = cont_csr
+        .evaluate(&params, None, NeighborStorageMode::Csr)
+        .unwrap();
+
+    assert!(r_stream.all_finite && r_csr.all_finite);
+    assert_eq!(r_stream.density_mode, DensityEstimationMode::Continuity);
+    assert_eq!(r_stream.directed_neighbors, r_csr.directed_neighbors);
+    assert_eq!(cont_stream.densities_kg_m3, cont_csr.densities_kg_m3);
+    assert_eq!(cont_stream.pressures_pa, cont_csr.pressures_pa);
+    assert_eq!(cont_stream.accelerations_m_s2, cont_csr.accelerations_m_s2);
+    assert!(
+        r_stream.boundary_density_rel_error_max < 1e-12,
+        "expected Continuity rest-state boundary density error ~0, got {}",
+        r_stream.boundary_density_rel_error_max
+    );
+
+    // Compression response: two particles moving toward each other must increase density above
+    // rho_0, generate positive Tait pressure, and produce repulsive acceleration.
+    let pair = vec![
+        Particle {
+            id: 1,
+            position_m: [0.0, 0.0, 0.0],
+        },
+        Particle {
+            id: 2,
+            position_m: [spacing, 0.0, 0.0],
+        },
+    ];
+    let pair_vel = vec![[1.0, 0.0, 0.0], [-1.0, 0.0, 0.0]];
+    let mut no_grav = params;
+    no_grav.gravity_m_s2 = [0.0, 0.0, 0.0];
+    let mut comp = SphState::new(pair.clone(), pair_vel.clone(), &no_grav)
+        .unwrap()
+        .with_density_mode(DensityEstimationMode::Continuity);
+    // evaluate() must be read-only and idempotent in Continuity mode.
+    let rho_initial = comp.densities_kg_m3.clone();
+    let r_eval1 = comp
+        .evaluate(&no_grav, None, NeighborStorageMode::Stream)
+        .unwrap();
+    let r_eval2 = comp
+        .evaluate(&no_grav, None, NeighborStorageMode::Stream)
+        .unwrap();
+    assert_eq!(comp.densities_kg_m3, rho_initial);
+    assert_eq!(
+        r_eval1.density_rel_error_mean,
+        r_eval2.density_rel_error_mean
+    );
+
+    // evaluate() + step() must match calling step() directly (no double dt integration).
+    let mut comp_direct = SphState::new(pair, pair_vel, &no_grav)
+        .unwrap()
+        .with_density_mode(DensityEstimationMode::Continuity);
+    let r_comp = comp
+        .step(&no_grav, None, NeighborStorageMode::Stream)
+        .unwrap();
+    let _r_direct = comp_direct
+        .step(&no_grav, None, NeighborStorageMode::Stream)
+        .unwrap();
+    assert!(r_comp.all_finite);
+    assert_eq!(comp.densities_kg_m3, comp_direct.densities_kg_m3);
+    assert_eq!(comp.pressures_pa, comp_direct.pressures_pa);
+    assert_eq!(comp.accelerations_m_s2, comp_direct.accelerations_m_s2);
+
+    assert!(comp.densities_kg_m3[0] > no_grav.rest_density_kg_m3);
+    assert!(comp.densities_kg_m3[1] > no_grav.rest_density_kg_m3);
+    assert!(comp.pressures_pa[0] > 0.0);
+    assert!(comp.pressures_pa[1] > 0.0);
+    // Repulsive acceleration pushes particle 0 left (-x) and particle 1 right (+x).
+    assert!(comp.accelerations_m_s2[0][0] < 0.0);
+    assert!(comp.accelerations_m_s2[1][0] > 0.0);
+
+    // Linear momentum conservation without gravity or walls.
+    let (mp, mut mv) = lattice_fixture(4, spacing);
+    for (i, v) in mv.iter_mut().enumerate() {
+        v[0] = ((i % 3) as f64 - 1.0) * 0.25;
+        v[1] = (((i / 3) % 3) as f64 - 1.0) * 0.15;
+    }
+    let mut ms = SphState::new(mp, mv, &no_grav)
+        .unwrap()
+        .with_density_mode(DensityEstimationMode::Continuity);
+    let p0 = ms
+        .evaluate(&no_grav, None, NeighborStorageMode::Stream)
+        .unwrap()
+        .total_momentum_kg_m_s;
+    let after = ms
+        .step(&no_grav, None, NeighborStorageMode::Stream)
+        .unwrap();
+    assert!(after.all_finite);
+    for (axis, &expected) in p0.iter().enumerate() {
+        assert!(
+            (after.total_momentum_kg_m_s[axis] - expected).abs() < 1e-12,
+            "axis {axis} momentum drifted under Continuity: before={expected}, after={}",
+            after.total_momentum_kg_m_s[axis]
+        );
+    }
 }

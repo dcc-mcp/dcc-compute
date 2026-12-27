@@ -1,7 +1,7 @@
 //! Synthetic WCSPH end-to-end step benchmark (never DCC host timing).
-//! Usage: sph_bench stream|csr <1000|10000> [steps]
+//! Usage: sph_bench stream|csr <1000|10000> [steps] [baseline|continuity]
 use dcc_compute_particles::{
-    sph::{DomainBounds, NeighborStorageMode, SphParams, SphState},
+    sph::{DensityEstimationMode, DomainBounds, NeighborStorageMode, SphParams, SphState},
     Particle,
 };
 use std::{env, time::Instant};
@@ -83,6 +83,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let n: usize = args[2].parse()?;
     let steps: usize = args.get(3).map_or(Ok(10), |s| s.parse())?;
+    if steps < 1 {
+        return Err("steps must be >= 1".into());
+    }
+    let density_mode_str = args.get(4).map(String::as_str).unwrap_or("baseline");
+    let density_mode = match density_mode_str {
+        "baseline" => DensityEstimationMode::Baseline,
+        "continuity" => DensityEstimationMode::Continuity,
+        _ => return Err("supported density modes: baseline, continuity".into()),
+    };
     let shape = match n {
         1000 => [10, 10, 10],
         10000 => [20, 20, 25],
@@ -125,7 +134,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         max_m: [2.0, 2.0, 2.0],
     };
 
-    let mut state = SphState::new(particles, velocities, &params)?;
+    let mut state = SphState::new(particles, velocities, &params)?.with_density_mode(density_mode);
     let mut timings = Vec::with_capacity(steps);
     let mut last = None;
     for _ in 0..steps {
@@ -141,11 +150,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let r = last.unwrap();
 
     println!(
-        "mode,n,steps,step_p50_ms,step_p95_ms,occupied_cells,directed_neighbors,index_capacity_bytes,csr_capacity_bytes,density_rel_err_mean,density_rel_err_max,boundary_density_rel_err_max,max_penetration_m,all_finite,peak_private_bytes,peak_rss_bytes,mem_available"
+        "mode,density_mode,n,steps,step_p50_ms,step_p95_ms,occupied_cells,directed_neighbors,index_capacity_bytes,csr_capacity_bytes,density_rel_err_mean,density_rel_err_max,boundary_density_rel_err_max,max_penetration_m,all_finite,peak_private_bytes,peak_rss_bytes,mem_available"
     );
     println!(
-        "{},{},{},{:.3},{:.3},{},{},{},{},{:.6},{:.6},{:.6},{:.6},{},{},{},{}",
+        "{},{},{},{},{:.3},{:.3},{},{},{},{},{:.6},{:.6},{:.6},{:.6},{},{},{},{}",
         args[1],
+        density_mode_str,
         r.active_particles,
         steps,
         p50_ms,
