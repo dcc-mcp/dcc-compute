@@ -1,0 +1,88 @@
+# Integration architecture: independent compute modules (proposal)
+
+Status: proposed interface direction; tracked in
+[architecture issue #2](https://github.com/dcc-mcp/dcc-compute/issues/2). Only the mesh reference kernel, Rust SDK,
+unified CLI and its two stdio MCP tools are implemented in this draft. This
+document does not declare C++, Python or Node SDKs, DLLs, plugin loading,
+rigging, motion, simulation or media production ready.
+
+## One kernel, independent consumers
+
+Keep a Rust workspace of concrete computation modules. Each module owns its
+versioned typed input, result, units, capability description and deterministic
+tests. Implement an operation once in its module; the SDK, CLI, MCP and future
+bindings all call that implementation and return the same receipt. Adapters
+own host data extraction and explicit scene editing. Compute APIs consume
+caller-supplied snapshots; never invent a host scene or silently repair it.
+
+Compile only the modules a consumer needs. The current workspace is mesh-only;
+future feature selection should compile a named subset of actual modules, with
+the normal CLI remaining the common entry point and discovery listing only
+compiled operations. No placeholder tools for missing capabilities, no
+per-module agent/session manager. Establish artifact size, dependency closure,
+cold startup and fixture timings for mesh-only before comparing a broader
+profile. Unsupported operations must return a typed error rather than silently
+load another module.
+
+## Versioned native ABI (future)
+
+Add a separately versioned C-compatible `cdylib` interface when a binding is
+implemented. The following is an acceptance contract, not shipped symbols:
+
+- An ABI-version query and compiled-capability query identify the binary and
+  compatible schema revisions before any invocation. A mismatched requested
+  ABI or schema is an explicit refusal.
+- An invocation accepts a declared operation and caller-owned UTF-8 request
+  bytes with explicit lengths; no implicit file access. It returns status
+  codes and a structured result/error buffer with explicit length. Document
+  nullability, byte encoding, integer widths, alignment, lifetimes and
+  calling convention. The caller owns input until the synchronous call
+  returns; only the library's matching free operation releases a library
+  output buffer. No Rust allocator, Rust enum layout, Vec, String or panic
+  may cross the ABI.
+- These stateless calls need no context handle. If a future module requires
+  a handle for a large stateful computation, define its create/use/release,
+  ownership, thread-safety and versioning separately; no global implicit
+  state or cross-module session assumptions.
+- C++ should have a small RAII wrapper over the C ABI and buffer lifecycle.
+  Python can use subprocess JSON or ctypes for Python 3.7 compatibility;
+  PyO3/abi3 is an optional modern distribution with its minimum explicitly
+  tested, not a reason to drop Python 3.7 consumers. Optional Node.js N-API
+  bindings should use the same operation contract and explicit ownership.
+  None of these wrappers should implement geometry again.
+
+Acceptance per binding: build a real library/artifact, invoke both successful
+and malformed fixture inputs independently, compare normalized receipts to
+Rust SDK/CLI/MCP, verify version mismatch, ownership/free, error codes and
+repeated calls. Test target architectures and applicable real runtime
+versions (including Python 3.7 subprocess/ctypes). Record dependencies, bytes
+and timings; no ABI claim from only compilation.
+
+## Third-party capability extension (future)
+
+Begin with an out-of-process plugin manifest specifying stable plugin and
+operation IDs, version and ABI/schema compatibility, executable entry
+point/transport, typed input/output schemas and side-effect annotations.
+Use an explicit trusted executable/configuration and provenance policy;
+never discover and execute an arbitrary downloaded or untrusted DLL. A plugin
+can exchange versioned JSON through CLI or MCP without introducing an
+independent scheduler, registry of host scenes, or session engine.
+Discovery exposes only successfully validated, available, enabled capabilities.
+
+Acceptance: implement one independently authored sample plugin using the
+published contract; invoke it through an explicit opt-in out-of-process
+adapter and compare its fixture receipt, reject manifest/version/schema
+mismatch, missing implementation, and unavailable or unapproved executable.
+Verify a feature-minimal build has no dependency on that plugin or unrelated
+computation modules. Do not ship an auto-loader or capability stub before
+this gate.
+
+## Delivery and integration gates
+
+1. Current Rust/CLI/MCP reference fixture parity and explicit errors (this PR).
+2. Independently verify real Blender/Maya snapshot identity and readback via
+   existing Core mesh-ops adapter paths, and robust numerical oracle coverage.
+3. Add a small actual ABI/binding and capability-selective build gate in
+   dedicated reviewed changes; measure, do not extrapolate.
+4. Add an opt-in out-of-process plugin example. Larger algorithms remain
+   separate modules once implemented and measured.

@@ -1,0 +1,158 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "coordinate_space": {
+      "const": "world"
+    },
+    "unit": {
+      "enum": [
+        "meters",
+        "centimeters",
+        "millimeters"
+      ]
+    },
+    "tolerance_m": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "thickness_m": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "intervals": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "pair_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "from_revision": {
+            "type": "string",
+            "minLength": 1
+          },
+          "to_revision": {
+            "type": "string",
+            "minLength": 1
+          },
+          "start_time_s": {
+            "type": "number"
+          },
+          "end_time_s": {
+            "type": "number"
+          },
+          "primitives": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "vertex_face"
+                  },
+                  "point_from": {
+                    "$ref": "#/$defs/vec3"
+                  },
+                  "point_to": {
+                    "$ref": "#/$defs/vec3"
+                  },
+                  "triangle_from": {
+                    "$ref": "#/$defs/triangle"
+                  },
+                  "triangle_to": {
+                    "$ref": "#/$defs/triangle"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "point_from",
+                  "point_to",
+                  "triangle_from",
+                  "triangle_to"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "edge_edge"
+                  },
+                  "first_from": {
+                    "$ref": "#/$defs/edge"
+                  },
+                  "first_to": {
+                    "$ref": "#/$defs/edge"
+                  },
+                  "second_from": {
+                    "$ref": "#/$defs/edge"
+                  },
+                  "second_to": {
+                    "$ref": "#/$defs/edge"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "first_from",
+                  "first_to",
+                  "second_from",
+                  "second_to"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "required": [
+          "pair_id",
+          "from_revision",
+          "to_revision",
+          "start_time_s",
+          "end_time_s",
+          "primitives"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "schema_version",
+    "coordinate_space",
+    "unit",
+    "tolerance_m",
+    "thickness_m",
+    "intervals"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "vec3": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "triangle": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/vec3"
+      },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "edge": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/vec3"
+      },
+      "minItems": 2,
+      "maxItems": 2
+    }
+  }
+}

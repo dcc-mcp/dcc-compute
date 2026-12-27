@@ -1,0 +1,194 @@
+//! Thin MCP stdio transport for the existing read-only mesh SDK. No host registry,
+//! filesystem reads from tool arguments, persistent sessions or network listener.
+use serde_json::{json, Value};
+use std::io::{self, BufRead, Read, Write};
+
+const PROTOCOLS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+const MAX_FRAME: usize = 4 * 1024 * 1024;
+const INSPECT: &str = "compute_mesh_ops__inspect_quality";
+const SWEPT: &str = "compute_mesh_ops__inspect_swept_primitives";
+
+fn tools() -> Value {
+    let annotations = json!({"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false});
+    let inspect: Value =
+        serde_json::from_str(include_str!("../schemas/mesh-inspect.json")).expect("checked schema");
+    let swept: Value =
+        serde_json::from_str(include_str!("../schemas/mesh-swept.json")).expect("checked schema");
+    json!({"tools":[
+        {"name":INSPECT,"description":"Read-only host-neutral triangle surface quality reference. Inline schema-1 world snapshot; reports topology, normals, static surface contact, partial/uncertain results. No repair or solid penetration depth.","inputSchema":inspect,"annotations":annotations},
+        {"name":SWEPT,"description":"Read-only reference for explicitly supplied linear vertex-face and edge-edge intervals, thickness and revision IDs. Not full mesh CCD, certified exact predicates or physics.","inputSchema":swept,"annotations":annotations}
+    ]})
+}
+
+fn result(id: Value, body: Value) -> Value {
+    json!({"jsonrpc":"2.0","id":id,"result":body})
+}
+fn error(id: Value, code: i64, message: &str) -> Value {
+    json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
+}
+
+fn call(name: &str, args: Value, structured: bool) -> Value {
+    // Deserialization is the typed mesh boundary, the same library as local CLI.
+    let report: Result<Value, String> = match name {
+        INSPECT => serde_json::from_value(args)
+            .map_err(|e| e.to_string())
+            .and_then(dcc_compute_mesh::inspect)
+            .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string())),
+        SWEPT => serde_json::from_value(args)
+            .map_err(|e| e.to_string())
+            .and_then(dcc_compute_mesh::sweep)
+            .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string())),
+        _ => unreachable!("only advertised tools dispatched"),
+    };
+    let (body, failed) = match report {
+        Ok(r) => (json!({"ok":true,"report":r}), false),
+        Err(e) => (
+            json!({"ok":false,"error_code":"invalid_or_unsupported_input","message":e}),
+            true,
+        ),
+    };
+    let mut response =
+        json!({"content":[{"type":"text","text":body.to_string()}],"isError":failed});
+    if structured {
+        response["structuredContent"] = body;
+    }
+    response
+}
+
+#[derive(Default)]
+struct Connection {
+    protocol: Option<&'static str>,
+    initialized: bool,
+}
+
+impl Connection {
+    fn request(&mut self, m: Value) -> Option<Value> {
+        let id = m.get("id").cloned();
+        let invalid = || error(json!(null), -32600, "Invalid Request");
+        if m["jsonrpc"] != "2.0"
+            || !m["method"].is_string()
+            || id
+                .as_ref()
+                .is_some_and(|v| !v.is_string() && !v.is_i64() && !v.is_u64())
+        {
+            return Some(invalid());
+        }
+        let method = m["method"].as_str().unwrap();
+        // Notifications never receive responses. No async task capability is advertised.
+        if id.is_none() {
+            if method == "notifications/initialized"
+                && self.protocol.is_some()
+                && m.get("params").is_none_or(|p| {
+                    p.as_object().is_some_and(|p| {
+                        p.keys().all(|k| k == "_meta")
+                            && p.get("_meta").is_none_or(Value::is_object)
+                    })
+                })
+            {
+                self.initialized = true;
+            }
+            return None;
+        }
+        let id = id.unwrap();
+        let p = m.get("params").cloned().unwrap_or_else(|| json!({}));
+        let Some(params) = p.as_object() else {
+            return Some(error(id, -32602, "Invalid params: object required"));
+        };
+        if params.get("_meta").is_some_and(|v| !v.is_object()) {
+            return Some(error(id, -32602, "Invalid params: _meta must be an object"));
+        }
+        let r = match method {
+            "ping" => result(id, json!({})),
+            "initialize" => {
+                if self.protocol.is_some() {
+                    return Some(error(id, -32600, "Already initialized"));
+                }
+                let Some(wanted) = params.get("protocolVersion").and_then(Value::as_str) else {
+                    return Some(error(id, -32602, "protocolVersion required"));
+                };
+                if wanted.is_empty()
+                    || !p["capabilities"].is_object()
+                    || !p["clientInfo"]["name"].is_string()
+                    || !p["clientInfo"]["version"].is_string()
+                {
+                    return Some(error(id,-32602,"initialize requires protocolVersion, capabilities, clientInfo.name and clientInfo.version"));
+                }
+                let chosen = PROTOCOLS
+                    .iter()
+                    .copied()
+                    .find(|&x| x == wanted)
+                    .unwrap_or(PROTOCOLS[0]);
+                self.protocol = Some(chosen);
+                result(
+                    id,
+                    json!({"protocolVersion":chosen,"capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"dcc-compute","version":env!("CARGO_PKG_VERSION")},"instructions":"Only inline schema-1 mesh inspection inputs. No host access, repair or certified CCD."}),
+                )
+            }
+            _ if !self.initialized => error(
+                id,
+                -32002,
+                "Initialize and send notifications/initialized first",
+            ),
+            "tools/list" => {
+                if params.keys().any(|k| k != "_meta") {
+                    error(id, -32602, "One-page tools list; no cursor")
+                } else {
+                    result(id, tools())
+                }
+            }
+            "tools/call" => {
+                let Some(name) = params.get("name").and_then(Value::as_str) else {
+                    return Some(error(id, -32602, "Tool name required"));
+                };
+                if name != INSPECT && name != SWEPT {
+                    return Some(error(id, -32602, "Unknown tool"));
+                }
+                if params
+                    .keys()
+                    .any(|k| k != "name" && k != "arguments" && k != "_meta")
+                {
+                    return Some(error(id, -32602, "Unsupported tool-call parameters"));
+                }
+                let Some(args) = params.get("arguments").filter(|x| x.is_object()) else {
+                    return Some(error(id, -32602, "Tool arguments object required"));
+                };
+                let structured = matches!(self.protocol, Some("2025-11-25" | "2025-06-18"));
+                result(id, call(name, args.clone(), structured))
+            }
+            _ => error(id, -32601, "Method not found"),
+        };
+        Some(r)
+    }
+}
+
+pub fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
+    let mut state = Connection::default();
+    loop {
+        let mut line = Vec::new();
+        let n = input
+            .by_ref()
+            .take((MAX_FRAME + 1) as u64)
+            .read_until(b'\n', &mut line)?;
+        if n == 0 {
+            return Ok(());
+        }
+        if n > MAX_FRAME {
+            writeln!(
+                output,
+                "{}",
+                error(json!(null), -32600, "Input frame exceeds 4 MiB")
+            )?;
+            output.flush()?;
+            return Ok(()); // Cannot safely resynchronize an oversized partial frame.
+        }
+        let response = match serde_json::from_slice::<Value>(&line) {
+            Ok(msg) => state.request(msg),
+            Err(_) => Some(error(json!(null), -32700, "Parse error")),
+        };
+        if let Some(r) = response {
+            // stdout is protocol-only, one compact JSON message per line.
+            writeln!(output, "{r}")?;
+            output.flush()?;
+        }
+    }
+}

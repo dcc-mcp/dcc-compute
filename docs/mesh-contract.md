@@ -52,13 +52,29 @@ intervals is retained; a duplicate interval identity is refused.
 
 ## Integration boundary
 
-The initial MCP catalog should map these two functions to existing mesh-ops
-snapshot/readback semantics (not introduce a separate scene registry):
-- Read-only static inspection: typed snapshot JSON -> report JSON.
-- Read-only swept primitive inspection: typed interval JSON -> report JSON.
+Run `dcc-compute mcp-serve` as a standard stdio MCP child. The same binary
+advertises exactly two tools; their input schemas are the versioned Draft
+2020-12 JSON files under `crates/dcc-compute-cli/schemas/`:
 
-These are descriptions, not registered MCP tools. Host adapters must resolve
-selection, evaluate topology and world transforms, transform corner normals
+- `compute_mesh_ops__inspect_quality`: inline Snapshot -> report.
+- `compute_mesh_ops__inspect_swept_primitives`: inline SweepRequest -> report.
+
+The server uses the [MCP stdio lifecycle](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle) and supports 2025-11-25,
+2025-06-18, 2025-03-26 and 2024-11-05; a client requesting another version
+receives the highest supported version and must decide whether to disconnect.
+Send `notifications/initialized` before normal tools calls. Stable tools/list
+is one page. The server returns the exact CLI JSON as text, also as
+structuredContent on 2025-11-25 and 2025-06-18. A typed invalid/unsupported
+input is a tool error; a finding about valid input is not a transport error.
+One newline-delimited UTF-8 frame may be at most 4 MiB. No arbitrary filename,
+URI, host query, write, network listener, persistent session manager or
+untrusted plugin loading is exposed. Stdio exits on EOF; no task/async
+capability is advertised.
+
+The gateway's existing mesh-ops selection and snapshot/readback remains the
+target integration point (not a separate scene registry). These independent
+compute tools do not claim registration as live DCC adapter tools yet.
+Host adapters must resolve selection, evaluate topology and world transforms, transform corner normals
 correctly, and verify source revision and stable IDs before calling the shared
 library. Future stable C ABI/DLL must define supported ABI versions, ownership,
 buffer lengths, allocation/free and error boundaries; no Rust ABI is promised.
