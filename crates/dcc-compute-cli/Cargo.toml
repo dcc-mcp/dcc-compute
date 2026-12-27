@@ -10,7 +10,12 @@ publish.workspace = true
 name = "dcc-compute"
 path = "src/main.rs"
 
+[features]
+default = ["mesh", "particles"]
+mesh = ["dep:dcc-compute-mesh"]
+particles = ["dep:dcc-compute-particles"]
+
 [dependencies]
-dcc-compute-mesh = { path = "../dcc-compute-mesh" }
-dcc-compute-particles = { path = "../dcc-compute-particles" }
+dcc-compute-mesh = { path = "../dcc-compute-mesh", optional = true }
+dcc-compute-particles = { path = "../dcc-compute-particles", optional = true }
 serde_json.workspace = true
