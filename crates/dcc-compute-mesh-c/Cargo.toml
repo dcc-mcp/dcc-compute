@@ -1,0 +1,15 @@
+[package]
+name = "dcc-compute-mesh-c"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "dcc_compute_mesh_c"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+dcc-compute-mesh = { path = "../dcc-compute-mesh" }
+serde_json.workspace = true
