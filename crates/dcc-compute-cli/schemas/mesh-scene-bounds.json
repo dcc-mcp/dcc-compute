@@ -1,0 +1,138 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema_version": { "type": "integer", "const": 1 },
+    "unit": { "type": "string", "enum": ["meters", "centimeters", "millimeters"] },
+    "revision": { "type": "integer", "minimum": 0 },
+    "prototypes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "local_bounds": { "$ref": "#/$defs/aabb" }
+        },
+        "required": ["id", "local_bounds"],
+        "additionalProperties": false
+      }
+    },
+    "occurrences": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "prototype_id": { "type": "string", "minLength": 1 },
+          "world_transform": { "$ref": "#/$defs/affine3" }
+        },
+        "required": ["id", "prototype_id", "world_transform"],
+        "additionalProperties": false
+      }
+    },
+    "refit": {
+      "type": "object",
+      "properties": {
+        "revision": { "type": "integer", "minimum": 0 },
+        "updates": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "prototype_id": { "type": "string", "minLength": 1 },
+              "world_transform": { "$ref": "#/$defs/affine3" }
+            },
+            "required": ["id", "world_transform"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["revision", "updates"],
+      "additionalProperties": false
+    },
+    "region_queries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "bounds": { "$ref": "#/$defs/aabb" }
+        },
+        "required": ["id", "bounds"],
+        "additionalProperties": false
+      }
+    },
+    "frustum_queries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "frustum": {
+            "type": "object",
+            "properties": {
+              "planes": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 64,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "normal": { "$ref": "#/$defs/vec3" },
+                    "offset": { "type": "number" }
+                  },
+                  "required": ["normal", "offset"],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": ["planes"],
+            "additionalProperties": false
+          }
+        },
+        "required": ["id", "frustum"],
+        "additionalProperties": false
+      }
+    },
+    "compare_refit_with_rebuild": { "type": "boolean" },
+    "include_world_bounds": { "type": "boolean" }
+  },
+  "required": ["schema_version", "unit", "revision", "prototypes", "occurrences"],
+  "additionalProperties": false,
+  "$defs": {
+    "vec3": {
+      "type": "array",
+      "items": { "type": "number" },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "aabb": {
+      "type": "object",
+      "properties": {
+        "min": { "$ref": "#/$defs/vec3" },
+        "max": { "$ref": "#/$defs/vec3" }
+      },
+      "required": ["min", "max"],
+      "additionalProperties": false
+    },
+    "affine3": {
+      "type": "object",
+      "properties": {
+        "rows": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "array",
+            "items": { "type": "number" },
+            "minItems": 4,
+            "maxItems": 4
+          }
+        }
+      },
+      "required": ["rows"],
+      "additionalProperties": false
+    }
+  }
+}
