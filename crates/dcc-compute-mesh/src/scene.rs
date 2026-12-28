@@ -1075,7 +1075,7 @@ mod tests {
                 let probe32 = o32 + (5.0_f64 / 128.0) as f32;
                 assert_eq!(lo32, 1_000_000.0_f32);
                 assert_eq!(hi32, 1_000_000.0_f32);
-                assert_eq!(probe32, 1_000_000.0625_f32);
+                assert_eq!(probe32, 1_000_000.0_f32 + 0.0625_f32);
                 assert!(
                     probe32 > hi32,
                     "premature f32 rounding must miss the probe at large origin"
@@ -1296,7 +1296,11 @@ mod tests {
         let mut occs: Vec<_> = (0..occ_count)
             .map(|i| {
                 let p = (rng.next_u64() as usize) % proto_count;
-                let mirror = if rng.next_u64() % 5 == 0 { -1.0 } else { 1.0 };
+                let mirror = if rng.next_u64().is_multiple_of(5) {
+                    -1.0
+                } else {
+                    1.0
+                };
                 let xf = make_rotation_z_shear_scale(
                     rng.range(0.0, std::f64::consts::TAU),
                     mirror * rng.range(0.5, 2.0),
@@ -1558,7 +1562,11 @@ mod tests {
         let occs: Vec<_> = (0..occ_count)
             .map(|i| {
                 let p = (rng.next_u64() as usize) % proto_count;
-                let mirror = if rng.next_u64() % 10 == 0 { -1.0 } else { 1.0 };
+                let mirror = if rng.next_u64().is_multiple_of(10) {
+                    -1.0
+                } else {
+                    1.0
+                };
                 let xf = make_rotation_z_shear_scale(
                     rng.range(0.0, std::f64::consts::TAU),
                     mirror * rng.range(0.5, 2.0),
