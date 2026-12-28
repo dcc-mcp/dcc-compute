@@ -13,7 +13,7 @@ fn main() {
     let r = (|| -> Result<serde_json::Value, String> {
         if args.len() != 4 || !matches!(args[1].as_str(), "mesh" | "particles") {
             return Err(
-                "usage: dcc-compute mesh inspect|swept|contact|reference-projection input.json OR dcc-compute particles neighbors input.json OR dcc-compute mcp-serve".into(),
+                "usage: dcc-compute mesh inspect|swept|contact|reference-projection|scene-bounds input.json OR dcc-compute particles neighbors input.json OR dcc-compute mcp-serve".into(),
             );
         }
         #[allow(unused_variables)]
@@ -41,8 +41,15 @@ fn main() {
                 )?)
                 .map_err(|e| e.to_string())
             }
+            #[cfg(feature = "mesh")]
+            ("mesh", "scene-bounds") => {
+                serde_json::to_value(dcc_compute_mesh::scene::evaluate_scene_bounds(
+                    serde_json::from_str(&raw).map_err(|e| e.to_string())?,
+                )?)
+                .map_err(|e| e.to_string())
+            }
             #[cfg(not(feature = "mesh"))]
-            ("mesh", "inspect" | "swept" | "contact" | "reference-projection") => {
+            ("mesh", "inspect" | "swept" | "contact" | "reference-projection" | "scene-bounds") => {
                 Err("domain 'mesh' is not enabled in this build".into())
             }
             #[cfg(feature = "particles")]

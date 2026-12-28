@@ -2,6 +2,7 @@
 //! Ordinary f64 reference predicates, explicit uncertainty; not exact predicates or solid penetration.
 pub mod contact;
 pub mod reference_projection;
+pub mod scene;
 pub mod spatial;
 pub mod xpbd;
 use serde::{Deserialize, Serialize};

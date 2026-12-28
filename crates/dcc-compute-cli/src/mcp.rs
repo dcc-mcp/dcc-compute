@@ -9,6 +9,7 @@ const INSPECT: &str = "compute_mesh_ops__inspect_quality";
 const SWEPT: &str = "compute_mesh_ops__inspect_swept_primitives";
 const CONTACTS: &str = "compute_mesh_ops__query_contacts";
 const REF_PROJ: &str = "compute_mesh_ops__project_reference";
+const SCENE_BOUNDS: &str = "compute_mesh_ops__query_scene_bounds";
 const NEIGHBORS: &str = "compute_particle_ops__inspect_neighbors";
 
 fn tools() -> Value {
@@ -27,10 +28,14 @@ fn tools() -> Value {
         let ref_proj: Value =
             serde_json::from_str(include_str!("../schemas/mesh-reference-projection.json"))
                 .expect("checked schema");
+        let scene_bounds: Value =
+            serde_json::from_str(include_str!("../schemas/mesh-scene-bounds.json"))
+                .expect("checked schema");
         list.push(json!({"name":INSPECT,"description":"Read-only host-neutral triangle surface quality reference. Inline schema-1 world snapshot; reports topology, normals, static surface contact, partial/uncertain results. No repair or solid penetration depth.","inputSchema":inspect,"annotations":annotations}));
         list.push(json!({"name":SWEPT,"description":"Read-only reference for explicitly supplied linear vertex-face and edge-edge intervals, thickness and revision IDs. Not full mesh CCD, certified exact predicates or physics.","inputSchema":swept,"annotations":annotations}));
         list.push(json!({"name":CONTACTS,"description":"Read-only conservative static and swept vertex-face (VF) and edge-edge (EE) contact queries. Explicitly rejects degenerate primitives and invalid tolerances. No solver step or repair.","inputSchema":contact,"annotations":annotations}));
         list.push(json!({"name":REF_PROJ,"description":"Read-only calibrated reference projection and geometry discrepancy assessment. Reports silhouette IoU, extra/missing discrepancy bboxes with stable face attribution, landmark reprojection errors, and explicit uncertainty/calibration status. No mesh mutation or inferred pose/scale.","inputSchema":ref_proj,"annotations":annotations}));
+        list.push(json!({"name":SCENE_BOUNDS,"description":"Read-only instance-aware conservative f64 world bounds, batch region/frustum candidate queries, and incremental changed-ID BVH refit. No occlusion, pixel visibility, FPS claim, or scene mutation.","inputSchema":scene_bounds,"annotations":annotations}));
     }
     #[cfg(feature = "particles")]
     {
@@ -73,6 +78,11 @@ fn call(name: &str, args: Value, structured: bool) -> Value {
             .map_err(|e| e.to_string())
             .and_then(dcc_compute_mesh::reference_projection::project_reference)
             .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string())),
+        #[cfg(feature = "mesh")]
+        SCENE_BOUNDS => serde_json::from_value(args)
+            .map_err(|e| e.to_string())
+            .and_then(dcc_compute_mesh::scene::evaluate_scene_bounds)
+            .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string())),
         #[cfg(feature = "particles")]
         NEIGHBORS => serde_json::from_value(args)
             .map_err(|e| e.to_string())
@@ -99,14 +109,18 @@ fn is_enabled_tool(name: &str) -> bool {
     matches!(
         name,
         n if (cfg!(feature = "mesh")
-            && (n == INSPECT || n == SWEPT || n == CONTACTS || n == REF_PROJ))
+            && (n == INSPECT || n == SWEPT || n == CONTACTS || n == REF_PROJ || n == SCENE_BOUNDS))
             || (cfg!(feature = "particles") && n == NEIGHBORS)
     )
 }
 
 fn disabled_domain_message(name: &str) -> Option<&'static str> {
     if !cfg!(feature = "mesh")
-        && (name == INSPECT || name == SWEPT || name == CONTACTS || name == REF_PROJ)
+        && (name == INSPECT
+            || name == SWEPT
+            || name == CONTACTS
+            || name == REF_PROJ
+            || name == SCENE_BOUNDS)
     {
         Some("Tool domain 'mesh' is not enabled in this build")
     } else if !cfg!(feature = "particles") && name == NEIGHBORS {

@@ -94,7 +94,7 @@ fn feature_profile_catalogue_and_disabled_domain_refusal() {
     s.init("2025-11-25");
     let l = s.rpc(json!(1), "tools/list", json!({}));
     let tools = l["result"]["tools"].as_array().unwrap();
-    let expected_count = (if cfg!(feature = "mesh") { 4 } else { 0 })
+    let expected_count = (if cfg!(feature = "mesh") { 5 } else { 0 })
         + (if cfg!(feature = "particles") { 1 } else { 0 });
     assert_eq!(tools.len(), expected_count);
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
@@ -103,6 +103,10 @@ fn feature_profile_catalogue_and_disabled_domain_refusal() {
     assert_eq!(names.contains(&CONTACTS), cfg!(feature = "mesh"));
     assert_eq!(
         names.contains(&"compute_mesh_ops__project_reference"),
+        cfg!(feature = "mesh")
+    );
+    assert_eq!(
+        names.contains(&"compute_mesh_ops__query_scene_bounds"),
         cfg!(feature = "mesh")
     );
     assert_eq!(names.contains(&NEIGHBORS), cfg!(feature = "particles"));
@@ -188,7 +192,7 @@ fn actual_stdio_three_way_parity() {
     assert_eq!(r["result"]["serverInfo"]["name"], "dcc-compute");
     let l = s.rpc(json!(1), "tools/list", json!({}));
     let tools = l["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 5);
+    assert_eq!(tools.len(), 6);
     for (name, op, file) in [
         (INSPECT, "inspect", "static-crossing.json"),
         (INSPECT, "inspect", "topology-broadphase.json"),
@@ -621,4 +625,116 @@ fn contact_sdk_cli_mcp_parity_and_refusal() {
         .contains("unknown field"));
 
     s.close();
+}
+
+#[cfg(all(feature = "mesh", feature = "particles"))]
+#[test]
+fn scene_bounds_mcp_and_cli_parity_and_refusal() {
+    let origin = 1_000_000.0_f64;
+    let payload = json!({
+        "schema_version": 1,
+        "unit": "centimeters",
+        "revision": 1,
+        "prototypes": [
+            {
+                "id": "unit_cm_sliver",
+                "local_bounds": { "min": [0.0, -0.5, -0.5], "max": [3.0 / 128.0, 0.5, 0.5] }
+            }
+        ],
+        "occurrences": [
+            {
+                "id": "occ_precision",
+                "prototype_id": "unit_cm_sliver",
+                "world_transform": {
+                    "rows": [
+                        [1.0, 0.0, 0.0, origin + 3.0 / 128.0],
+                        [0.0, 1.0, 0.0, 0.0],
+                        [0.0, 0.0, 1.0, 0.0]
+                    ]
+                }
+            }
+        ],
+        "refit": {
+            "revision": 2,
+            "updates": [
+                {
+                    "id": "occ_precision",
+                    "world_transform": {
+                        "rows": [
+                            [1.0, 0.0, 0.0, origin + 3.0 / 128.0 + 1.0 / 16.0],
+                            [0.0, 1.0, 0.0, 0.0],
+                            [0.0, 0.0, 1.0, 0.0]
+                        ]
+                    }
+                }
+            ]
+        },
+        "region_queries": [
+            {
+                "id": "old_probe",
+                "bounds": {
+                    "min": [origin + 5.0 / 128.0, 0.0, 0.0],
+                    "max": [origin + 5.0 / 128.0, 0.0, 0.0]
+                }
+            },
+            {
+                "id": "new_probe",
+                "bounds": {
+                    "min": [origin + 13.0 / 128.0, 0.0, 0.0],
+                    "max": [origin + 13.0 / 128.0, 0.0, 0.0]
+                }
+            }
+        ],
+        "compare_refit_with_rebuild": true
+    });
+
+    let mut s = Server::new();
+    s.init("2025-11-25");
+    let mcp_res = s.rpc(
+        json!(101),
+        "tools/call",
+        json!({"name": "compute_mesh_ops__query_scene_bounds", "arguments": payload.clone()}),
+    );
+    assert_eq!(mcp_res["result"]["isError"], false);
+    let report = &mcp_res["result"]["structuredContent"]["report"];
+    assert_eq!(report["initial_revision"], 1);
+    assert_eq!(report["final_revision"], 2);
+    assert_eq!(report["refit_applied"], true);
+    assert_eq!(report["refit_matches_rebuild"], true);
+    assert_eq!(report["region_results"][0]["id"], "old_probe");
+    assert_eq!(report["region_results"][0]["candidate_count"], 0);
+    assert_eq!(report["region_results"][1]["id"], "new_probe");
+    assert_eq!(
+        report["region_results"][1]["occurrence_ids"],
+        json!(["occ_precision"])
+    );
+
+    // Negative: revision regression must be refused.
+    let mut bad_rev = payload.clone();
+    bad_rev["refit"]["revision"] = json!(1);
+    let err_res = s.rpc(
+        json!(102),
+        "tools/call",
+        json!({"name": "compute_mesh_ops__query_scene_bounds", "arguments": bad_rev}),
+    );
+    assert_eq!(err_res["result"]["isError"], true);
+    assert!(err_res["result"]["structuredContent"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("strictly greater"));
+
+    s.close();
+
+    // CLI smoke test using a temporary file.
+    let tmp = std::env::temp_dir().join("dcc_compute_scene_bounds_test.json");
+    std::fs::write(&tmp, payload.to_string()).unwrap();
+    let out = cli("scene-bounds", &tmp);
+    let _ = std::fs::remove_file(&tmp);
+    let cli_json: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(cli_json["ok"], true);
+    assert_eq!(cli_json["report"]["refit_matches_rebuild"], true);
+    assert_eq!(
+        cli_json["report"]["region_results"][1]["occurrence_ids"],
+        json!(["occ_precision"])
+    );
 }
