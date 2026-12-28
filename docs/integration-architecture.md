@@ -1,8 +1,9 @@
 # Integration architecture: independent compute modules (proposal)
 
 Status: proposed interface direction; tracked in
-[architecture issue #2](https://github.com/dcc-mcp/dcc-compute/issues/2). Only the mesh reference kernel, Rust SDK,
-unified CLI and its two stdio MCP tools are implemented in this draft. This
+[architecture issue #2](https://github.com/dcc-mcp/dcc-compute/issues/2). The mesh and particle reference kernels, native Rust SDKs, feature-selective
+unified CLI and five read-only stdio MCP tools are implemented.
+This
 document does not declare C++, Python or Node SDKs, DLLs, plugin loading,
 rigging, motion, simulation or media production ready.
 
@@ -15,9 +16,9 @@ bindings all call that implementation and return the same receipt. Adapters
 own host data extraction and explicit scene editing. Compute APIs consume
 caller-supplied snapshots; never invent a host scene or silently repair it.
 
-Compile only the modules a consumer needs. The current workspace is mesh-only;
-future feature selection should compile a named subset of actual modules, with
-the normal CLI remaining the common entry point and discovery listing only
+Compile only the modules a consumer needs. Cargo features `mesh` and `particles`
+select actual dependencies; default enables both. Mesh-only advertises four tools,
+particles-only one, and the transport-only profile none. Discovery lists only
 compiled operations. No placeholder tools for missing capabilities, no
 per-module agent/session manager. Establish artifact size, dependency closure,
 cold startup and fixture timings for mesh-only before comparing a broader
@@ -77,12 +78,35 @@ Verify a feature-minimal build has no dependency on that plugin or unrelated
 computation modules. Do not ship an auto-loader or capability stub before
 this gate.
 
+## Operation and graph contracts (extension direction, not a shipped runtime)
+
+The existing CLI/MCP schemas are the public request boundary for implemented
+operations. Reuse those schema files; do not maintain duplicate transport
+schemas. A new operation has a stable domain/operation ID, declared version,
+input and result schemas, feature membership, resource/precision policy and
+side-effect declaration. Add one implementation with deterministic fixtures
+and explicit unsupported/invalid responses, then call it through the SDK,
+CLI and MCP registrations. Check discovery and refusal in all four profiles.
+
+A future graph/node adapter should map typed inputs and outputs to ports with
+stable IDs, units, coordinate space, revision and ownership. Document whether
+ports carry an immutable value or an owned result; keep errors and partial or
+uncertain statuses separate from successful data. Validate a graph at its
+boundary, and refuse incompatible feature/schema/ABI versions rather than
+silently substituting tools. Preserve unknown additive fields when forwarding
+compatible receipts; incompatible semantics require a new version and explicit
+migration. Host edit nodes must be separately authorized by the host adapter,
+with input revision/target readback and undo or a new asset; a Compute receipt
+is not authorization to mutate a live scene. This is an acceptance direction
+for [#2](https://github.com/dcc-mcp/dcc-compute/issues/2), not a node editor,
+plugin loader, or scheduler supplied by this workspace.
+
 ## Delivery and integration gates
 
-1. Current Rust/CLI/MCP reference fixture parity and explicit errors (this PR).
+1. Maintain Rust/CLI/MCP reference fixture parity and explicit errors; run the [agent cookbook](agent-cookbook.md) against a pinned build and keep capability counts/schema checks current.
 2. Independently verify real Blender/Maya snapshot identity and readback via
    existing Core mesh-ops adapter paths, and robust numerical oracle coverage.
-3. Add a small actual ABI/binding and capability-selective build gate in
+3. Add a small actual ABI/binding and validate it with the existing capability-selective build gate in
    dedicated reviewed changes; measure, do not extrapolate.
 4. Add an opt-in out-of-process plugin example. Larger algorithms remain
    separate modules once implemented and measured.

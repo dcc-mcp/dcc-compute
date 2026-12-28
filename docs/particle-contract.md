@@ -1,6 +1,6 @@
 # Particle neighbor contract (experimental)
 
-`dcc-compute-particles` is a host-neutral fixed-position radius index. It is not a fluid solver, contact response, a mesh broad phase, a physical-force model, or a cache format. Caller selects/reads a scene and provides an immutable revision. No host access or writes occur.
+The transported particle neighbor operation in `dcc-compute-particles` is a host-neutral fixed-position radius index. It is not a fluid solver, contact response, a mesh broad phase, a physical-force model, or a cache format. Caller selects/reads a scene and provides an immutable revision. No host access or writes occur.
 
 The SDK accepts `Particle { id: u32, position_m: [f64;3] }`, a positive finite radius in metres, and a borrowed immutable slice. Original IDs must be unique; coincident distinct particles are valid neighbors. Euclidean radius inclusion is closed (`<= radius`, evaluated in f64 normalized distance); the source particle itself is excluded by row identity. Candidate cells are a compact sorted sparse uniform grid containing only occupied cells. Cell width is radius × 1.000001 (broad-phase only) so bits near a grid boundary do not alter the exact-distance inclusion rule in the supported coordinate range. Coordinates must be finite and no more than +/-2^30 cell widths from the local origin; translate a snapshot if necessary. No quantization, approximate search, periodic boundary or multi-radius inference is supported.
 
@@ -12,7 +12,36 @@ MCP tool: `compute_particle_ops__inspect_neighbors`, inline snapshot only. Reque
 
 Tests: `cargo test --workspace --locked`; generated positive/negative fixtures cover original IDs, distinct coincident points, exact radius, distant sparse points, 3D jitter and input permutation, CSR vs on-demand rows, independent brute force, budget/invalid input refusal, and direct SDK/CLI/actual MCP stdio parity. Optional `cargo run --release --locked -p dcc-compute-particles --example neighbor_bench -- csr 100000 local.rows` or `stream` uses deterministic synthetic f64 points and emits a verification row file. These are index microbenchmarks only, not fluid simulation, rendering, or native DCC throughput. No published optimization claims are based on different backends/machines.
 
-Future work (separate gates): analytic pressure-consistent boundary handling, kernel/force calculation, moving-particle rebuilds, and native DCC integration. This contract does not imply production physics quality.
+## Library-only WCSPH and checkpoints
+
+The native `sph` module adds an experimental WCSPH density/pressure and
+symplectic Euler reference, not a transported operation. Construct
+`SphState::new(particles, velocities_m_s, &SphParams)`, optionally select
+`DensityEstimationMode::Continuity` (default is `Baseline`), then call
+`state.evaluate(&params, bounds, NeighborStorageMode::Stream)` or
+`state.step(&params, bounds, NeighborStorageMode::Csr)` on caller-owned state.
+Both storage modes use the exact-radius index; CSR obeys `max_directed_pairs`.
+Use SI parameters, explicit bounds, timestep and wall restitution; the step
+updates state in memory and returns `SphStepReport`. Density/neighbor metrics
+reflect start-of-step evaluation; momentum, energy and wall penetration reflect
+post-integration state. Boundary density error, finiteness and conservation
+are evidence to assess, not a universal stability guarantee. Baseline exposes
+free-surface density deficit; continuity integrates density from rest state,
+not a proof of all boundary conditions or production fluid fidelity.
+
+`checkpoint::SphCheckpoint::new(time_s, params, bounds, state)` validates a
+caller-owned state. `to_text` / `from_text` use bit-exact IEEE-754 text and SI
+unit metadata; explicit `write_to_path` / `read_from_path` belong only to the
+library caller, not MCP. Parsing is bounded at 10,000,000 particle rows.
+Checkpoint identity, files and output ownership remain the caller's; no
+implicit host cache authoring or application. Use `cargo test --locked -p
+dcc-compute-particles --test sph` for the native tests. SPH, its benchmark
+example and checkpoint APIs are not new CLI `particles` subcommands or MCP
+tools. No production physics claim or native DCC integration is made.
+
+The bounded neighbor CLI/MCP discovery and successful/negative fixture calls
+are in the [agent cookbook](agent-cookbook.md). Only the `particles` feature
+exposes the neighbor transport operation; there is no hidden fallback.
 
 ## Synthetic index-only benchmark (measured reference)
 

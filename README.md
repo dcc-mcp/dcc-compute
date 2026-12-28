@@ -1,47 +1,61 @@
 # dcc-compute
 
 Agent-first, host-neutral Rust computation kernels for geometry, rigging, motion,
-simulation and media, with SDK, CLI and MCP entry points.
+simulation and media. This workspace is experimental (workspace version `0.0.0`,
+JSON input schema 1); pin a source revision rather than assume an installed stable
+SDK or binary release.
 
-## Current experimental slices: mesh and particle inspection
+## Available now
 
-This workspace implements **read-only mesh quality and contact inspection** and a
-fixed-position particle neighbor index. It is a bounded reference implementation, not a certified mesh
-intersection or physics engine. No geometry is repaired or written.
+- `dcc-compute-mesh`: typed snapshot quality inspection, explicit temporal primitive
+  sweep, static/swept vertex-face and edge-edge contact, calibrated reference
+  projection, reusable padded AABB broad phase and bounded XPBD library primitives.
+- `dcc-compute-particles`: exact-radius fixed-position neighbor SDK, on-demand and
+  bounded CSR; library-only WCSPH reference state/step and explicit checkpoints.
+- `dcc-compute`: feature-selective CLI and read-only MCP stdio tools calling the
+  same reference kernels. No source geometry repair, implicit host access, or
+  production collision/physics certification is claimed.
 
-- `dcc-compute-mesh`: native Rust library with typed `Snapshot`, `Report`,
-  `SweepRequest` and `SweepReport`; no DCC dependency. Exact indexed
-  components and reusable `spatial::sweep_pairs` padded AABB broad phase
-  are independently callable; candidate pairs are not collisions.
-- `dcc-compute-particles`: exact-radius fixed-position neighbor SDK (original IDs, on-demand and bounded CSR). See [particle contract](docs/particle-contract.md).
-- `dcc-compute`: thin unified CLI, using exactly the library implementation.
-- The same binary exposes read-only MCP stdio tools (`mcp-serve`),
-  taking inline typed JSON mesh snapshots, primitive intervals or particle queries. See [the mesh
-  contract](docs/mesh-contract.md). Native host registration, stable C/DLL
-  ABI and other language bindings are **not implemented** yet; see the
-  [integration architecture](docs/integration-architecture.md).
+From the repository root, with an installed Rust toolchain (CI pins `1.98.1`):
 
 ```sh
 cargo test --workspace --locked
 cargo run --locked -p dcc-compute-cli -- mesh inspect examples/mesh/static-crossing.json
 cargo run --locked -p dcc-compute-cli -- mesh inspect examples/mesh/topology-broadphase.json
 cargo run --locked -p dcc-compute-cli -- mesh swept examples/mesh/swept-reentry.json
+cargo run --locked -p dcc-compute-cli -- mesh contact examples/mesh/contact-static-vf.json
+cargo run --locked -p dcc-compute-cli -- mesh contact examples/mesh/contact-swept-vf.json
 cargo run --locked -p dcc-compute-cli -- particles neighbors examples/particles/neighbor-query.json
-cargo run --locked -p dcc-compute-cli -- mcp-serve
 ```
 
-The included fixtures are generated geometry. Tests compare direct Rust SDK,
-CLI stdout and actual MCP tool-call text byte-for-byte (apart from the CLI's
-trailing newline), and verify structured-result parity.
-The opt-in broad-phase reference benchmark uses identical precomputed AABBs
-for exhaustive scan and sweep, requiring exact candidate-set equality:
+The [agent cookbook](docs/agent-cookbook.md) includes a calibrated synthetic
+reference-projection input, success/refusal checks for all five operations,
+profile-specific builds, MCP discovery and an extension recipe. It requires no
+external account or user asset. `dcc-compute mcp-serve` is a stdio child process,
+not a network server. Only compiled capabilities are advertised. There is no
+standalone `--help` or `--version` command at this revision; invoking without a
+valid operation returns the JSON usage error (see the cookbook).
+
+| Cargo CLI feature profile | MCP tools | Library-only capabilities |
+| --- | ---: | --- |
+| Default (`mesh`, `particles`) | 5 | Mesh AABB/mesh-contact/XPBD; particle index, WCSPH, checkpoints |
+| `--no-default-features --features mesh` | 4 | Mesh AABB/mesh-contact/XPBD |
+| `--no-default-features --features particles` | 1 | Particle index, WCSPH, checkpoints |
+| `--no-default-features` | 0 | None in this CLI artifact |
+
+See [mesh contract](docs/mesh-contract.md), [particle contract](docs/particle-contract.md)
+and [integration architecture](docs/integration-architecture.md). Native host
+registration, stable C/DLL ABI, packaged Python/Node/C++ bindings, plugins and
+graph/node execution remain proposed work in [#2](https://github.com/dcc-mcp/dcc-compute/issues/2).
+The existing Core mesh-ops [#3161](https://github.com/dcc-mcp/dcc-mcp-core/issues/3161)
+remains a separate host-integration gate.
+
+The opt-in static broad-phase reference benchmark compares identical precomputed
+AABBs and requires exact candidate-set equality:
 
 ```sh
 cargo test --release -p dcc-compute-mesh spatial_benchmark -- --ignored --nocapture
 ```
 
-No private models or host captures are required. The current work is related
-to [Core mesh-ops #3161](https://github.com/dcc-mcp/dcc-mcp-core/issues/3161),
-which remains open for host readback and integration.
-
+This is a synthetic index microbenchmark, not end-to-end DCC or simulation speed.
 License: MIT.

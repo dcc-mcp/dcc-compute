@@ -1,6 +1,6 @@
 # Mesh inspection contract (experimental schema 1)
 
-Both operations are read-only. The CLI reads a single JSON file, writes a
+All four mesh CLI/MCP operations are read-only. The CLI reads a single JSON file, writes a
 structured report to stdout and never alters the file. Invalid or unsupported
 requests exit 2 and return `{"ok":false,"error_code":"invalid_or_unsupported_input",...}`
 on stderr. Findings are not process errors. A successful process exit does not
@@ -68,14 +68,78 @@ No attachment exemptions, same-mesh adjacency inference, topology-change
 mapping, or full-mesh sweep is implemented. A repeated pair across separate
 intervals is retained; a duplicate interval identity is refused.
 
+## Primitive contact: mesh contact
+
+This is not the same request as `mesh swept`. The schema-1 request has a
+`query` tagged by `mode`: `static_vf`, `static_ee`, `swept_vf`, or `swept_ee`.
+Single-primitive coordinates are already in metres, not inferred host units.
+Static requests take `tolerance_m`; swept requests additionally take explicit
+linear start/end coordinates and `config` (`tolerance_m`, `time_resolution` in
+normalized time `(0, 1]`, `max_evals`, `max_findings`). The corresponding
+SDK calls are `contact::query_static_vf`, `query_static_ee`, `query_swept_vf`
+and `query_swept_ee`. `contact::query_mesh_contacts` is a separate Rust API,
+not an additional CLI/MCP tool; the single primitive input has no implicit
+object selection or revision, so callers must retain its snapshot identity.
+
+`ContactResult` contains kind, conservative intervals in normalized `[0, 1]`,
+separation/re-entry flag, minimum observed distance, uncertainty in metres and
+evaluation count. Kinds include separated, initial overlap, crossing, touching,
+coplanar overlap, expected adjacency and uncertain; not all kinds are possible
+for every query. Degenerate primitives, invalid tolerance or exhausted
+subdivision budgets refuse rather than report a clean pair. Ordinary reference
+arithmetic and finite bounds are not certified exact CCD, a contact response,
+solid containment or penetration solver. See `examples/mesh/contact-static-vf.json`
+and `contact-swept-vf.json` through the [cookbook](agent-cookbook.md).
+
+## Calibrated reference: mesh reference-projection
+
+`reference_projection::project_reference(ReferenceProjectionInput)` compares
+caller-provided triangle and reference-mask data at a known camera. The input
+requires schema 1, nonempty revision, explicit unit, image dimensions, masks
+and stable candidate object/face identifiers. It accepts a calibrated pinhole
+camera (pixel focal/principal point, origin and unit right/up/forward vectors),
+optional expected calibration ID, assumed scale, visible/occluded landmarks,
+occlusion mask and appearance metadata. Mask boxes are `[x0,y0,x1,y1]` with
+exclusive upper bounds, or row-major binary pixels. Pixel buffers are bounded
+at 4096 × 4096 pixels; invalid dimensions, masks or schema error explicitly.
+
+Report fields include `geometry_iou`, reference/candidate/intersection/union
+pixel counts, extra/missing discrepancy boxes and available face attribution,
+landmark pixel reprojection error, calibration status, uncertainty and
+appearance observations. Unknown pose/scale, calibration mismatch and
+unobservable regions must stay visible in the receipt; do not interpret
+`null` or unknown as a passing score. It does not reconstruct single-photo
+depth, infer camera calibration, or repair candidate geometry. Mask/appearance
+metadata are provided by the caller; the CLI does not open image filenames.
+The [cookbook](agent-cookbook.md) builds the 100 × 100 synthetic oracle input
+from the existing library test, expected 1,600 common pixels and IoU 1.0.
+
+## Library-only kernels
+
+`spatial::sweep_pairs` exposes explicit AABBs/padding for native Rust callers.
+`xpbd::step_xpbd(&[XpbdParticle], &[XpbdConstraint], &XpbdConfig, gravity_m_s2)`
+returns owned updated states and diagnostics (`XpbdStepReport`), never edits
+host geometry. The implemented constraint primitives are bilateral distance
+and unilateral plane non-penetration, with stable string particle IDs, source
+unit, time step, bounded substeps/iterations/evaluations, maximum residual
+penetration and kinetic energy. Inspect the receipt before applying output to
+a revision; a budget failure is not a partially approved update. No XPBD CLI
+or MCP command, general cloth/rig solver, mesh contact response or host cache
+writer is implemented. Use `cargo test --locked -p dcc-compute-mesh xpbd` for
+native library tests.
+
 ## Integration boundary
 
 Run `dcc-compute mcp-serve` as a standard stdio MCP child. The same binary
-advertises exactly two tools; their input schemas are the versioned Draft
+advertises four mesh tools only when built with the `mesh` feature; their input schemas are the versioned Draft
 2020-12 JSON files under `crates/dcc-compute-cli/schemas/`:
 
 - `compute_mesh_ops__inspect_quality`: inline Snapshot -> report.
 - `compute_mesh_ops__inspect_swept_primitives`: inline SweepRequest -> report.
+- `compute_mesh_ops__query_contacts`: inline ContactRequest -> report.
+- `compute_mesh_ops__project_reference`: inline ReferenceProjectionInput -> report.
+
+The default profile also advertises the [particle neighbor tool](particle-contract.md). See the [cookbook](agent-cookbook.md) for the full discovery matrix.
 
 The server uses the [MCP stdio lifecycle](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle) and supports 2025-11-25,
 2025-06-18, 2025-03-26 and 2024-11-05; a client requesting another version
