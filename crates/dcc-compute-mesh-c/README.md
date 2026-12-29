@@ -58,9 +58,11 @@ c++ -std=c++17 -Wall -Wextra -Werror -x c++ -Icrates/dcc-compute-mesh-c/include 
 Run with the built shared library and positive fixture:
 
 ```sh
-# Linux: target/release/libdcc_compute_mesh_c.so
-# Windows: target/release/dcc_compute_mesh_c.dll
-# macOS: target/release/libdcc_compute_mesh_c.dylib
+# Linux
+target/consumer_c target/release/libdcc_compute_mesh_c.so examples/mesh/static-crossing.json
+# macOS
+target/consumer_c target/release/libdcc_compute_mesh_c.dylib examples/mesh/static-crossing.json
+# Windows
 target/consumer_c target/release/dcc_compute_mesh_c.dll examples/mesh/static-crossing.json
 ```
 
