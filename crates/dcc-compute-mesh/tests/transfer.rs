@@ -104,3 +104,28 @@ fn invalid_layers_and_unknown_or_duplicate_ids_fail_before_transfer() {
     reject(|r| r.channels.skin = None);
     reject(|r| r.faces[1] = r.faces[0].clone());
 }
+
+#[test]
+fn optional_search_fields_round_trip_without_untyped_nulls() {
+    let mut q = fixture();
+    q.faces[0].source.normal = None;
+    q.queries[0].max_distance_m = None;
+    let omitted = serde_json::to_value(&q).unwrap();
+    assert!(omitted["faces"][0]["source"].get("normal").is_none());
+    assert!(omitted["queries"][0].get("max_distance_m").is_none());
+    let mut decoded: Request = serde_json::from_value(omitted).unwrap();
+    assert_eq!(decoded.faces[0].source.normal, None);
+    assert_eq!(decoded.queries[0].max_distance_m, None);
+
+    decoded.faces[0].source.normal = Some([0., 0., 1.]);
+    decoded.queries[0].max_distance_m = Some(0.);
+    let supplied = serde_json::to_value(&decoded).unwrap();
+    assert_eq!(
+        supplied["faces"][0]["source"]["normal"],
+        serde_json::json!([0., 0., 1.])
+    );
+    assert_eq!(supplied["queries"][0]["max_distance_m"], 0.);
+    let again: Request = serde_json::from_value(supplied).unwrap();
+    assert_eq!(again.faces[0].source.normal, Some([0., 0., 1.]));
+    assert_eq!(again.queries[0].max_distance_m, Some(0.));
+}
