@@ -2,8 +2,7 @@
 use serde_json::Value;
 use std::{panic::catch_unwind, ptr, slice};
 
-const MAX_INPUT: usize = 16 * 1024 * 1024;
-const MAX_OUTPUT: usize = 64 * 1024 * 1024;
+use crate::{MAX_ABI_OUTPUT_BYTES as MAX_OUTPUT, MAX_INPUT_BYTES as MAX_INPUT};
 
 #[repr(C)]
 pub struct Buffer {
@@ -20,7 +19,7 @@ impl Buffer {
 
 #[no_mangle]
 pub extern "C" fn dcc_compute_abi_version() -> u32 {
-    1
+    crate::ABI_VERSION
 }
 
 fn dispatch(input: &[u8]) -> Value {

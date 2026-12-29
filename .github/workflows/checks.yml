@@ -27,7 +27,7 @@ jobs:
       - run: cargo +1.98.1 test -p dcc-compute-cli --no-default-features --features mesh --locked
       - run: cargo +1.98.1 test -p dcc-compute-cli --no-default-features --features particles --locked
       - run: cargo +1.98.1 test -p dcc-compute-cli --no-default-features --features texture --locked
-      - run: cargo +1.98.1 test -p dcc-compute-cli --locked --all-features --test mcp_contract
+      - run: cargo +1.98.1 test -p dcc-compute-cli --locked --all-features --test mcp_contract --test node_ports
       - run: cargo +1.98.1 clippy --workspace --locked --all-features --all-targets -- -D warnings
       - run: cargo +1.98.1 clippy -p dcc-compute-cli --no-default-features --locked --all-targets -- -D warnings
       - run: cargo +1.98.1 clippy -p dcc-compute-cli --no-default-features --features mesh --locked --all-targets -- -D warnings
@@ -36,7 +36,7 @@ jobs:
       - name: Build cross-language interop artifacts
         run: |
           cargo +1.98.1 build -p dcc-compute-mesh-c --release --locked
-          cargo +1.98.1 build -p dcc-compute-cli --release --locked
+          cargo +1.98.1 build -p dcc-compute-cli --release --locked --all-features
       - name: Enable MSVC developer command prompt
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
@@ -80,6 +80,7 @@ jobs:
         run: |
           c++ -std=c++17 -Wall -Wextra -Werror -Ibindings/cpp -Icrates/dcc-compute-cli/include \
             bindings/tests/consumer.cpp -Ltarget/release -ldcc_compute_cli -o target/release/parity
+          python3 bindings/tests/node_contract.py target/release/libdcc_compute_cli.so
           LD_LIBRARY_PATH="$PWD/target/release" python3 bindings/tests/parity.py \
             target/release/libdcc_compute_cli.so target/release/dcc-compute target/release/parity
       - name: Verify compiled operations via C++17, Python and Node
@@ -87,6 +88,8 @@ jobs:
         shell: pwsh
         run: |
           cl /nologo /std:c++17 /EHsc /W4 /WX /Ibindings/cpp /Icrates/dcc-compute-cli/include bindings/tests/consumer.cpp target/release/dcc_compute_cli.dll.lib /Fe:target/release/parity.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python bindings/tests/node_contract.py target/release/dcc_compute_cli.dll
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python bindings/tests/parity.py target/release/dcc_compute_cli.dll target/release/dcc-compute.exe target/release/parity.exe
   macos:

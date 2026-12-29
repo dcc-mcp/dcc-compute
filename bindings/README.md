@@ -1,5 +1,9 @@
 # Cross-platform JSON clients
 
+Use [node ports](../docs/node-ports.md) to discover input types, required
+features, output projections and examples from the installed backend.
+The Blender example authors an editable native group from a surface field.
+
 Build once per target and profile, then distribute the selected binary and client.
 The examples use [vx](https://github.com/loonghao/vx) to run Rust tools.
 With the Rust toolchain already on PATH, omit the `vx` prefix.
