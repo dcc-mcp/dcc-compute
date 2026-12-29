@@ -1,0 +1,20 @@
+{
+  "protocol": "dcc-compute/stdio-2",
+  "plugin": "example.card_review",
+  "version": 2,
+  "operation": "review_twist",
+  "entry": "main",
+  "read_only": true,
+  "input": {
+    "revision": "string",
+    "times_s": "number[]",
+    "errors_deg": "number[]",
+    "limit_deg": "number"
+  },
+  "output": {
+    "revision": "string",
+    "flagged": "integer",
+    "peak_deg": "number",
+    "peak_time_s": "number"
+  }
+}

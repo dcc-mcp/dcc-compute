@@ -3,6 +3,13 @@
 version = 4
 
 [[package]]
+name = "card-review"
+version = "0.0.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "dcc-compute-cli"
 version = "0.0.0"
 dependencies = [
