@@ -22,6 +22,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "dcc-compute-mesh-c"
+version = "0.0.0"
+dependencies = [
+ "dcc-compute-mesh",
+ "serde_json",
+]
+
+[[package]]
 name = "dcc-compute-particles"
 version = "0.0.0"
 dependencies = [

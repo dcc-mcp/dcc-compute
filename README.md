@@ -18,6 +18,10 @@ SDK or binary release.
 - `dcc-compute`: feature-selective CLI and read-only MCP stdio tools calling the
   same reference kernels. No source geometry repair, implicit host access, or
   production collision/physics certification is claimed.
+- `dcc-compute-mesh-c`: an experimental versioned C ABI slice for read-only mesh
+  inspection. C++, Python `ctypes`, and Node.js examples call the same JSON
+  contract without copying the geometry algorithm. See
+  [platform-neutral interoperability](docs/interoperability.md).
 
 From the repository root, with an installed Rust toolchain (CI pins `1.98.1`):
 
