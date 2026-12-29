@@ -10,6 +10,7 @@ pub mod curve_sweep;
 pub mod decimate;
 pub mod distance;
 mod edit;
+pub mod follow;
 pub mod reference_projection;
 pub mod remesh;
 pub mod rig;

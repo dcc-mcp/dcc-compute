@@ -704,19 +704,32 @@ pub fn interpolate<const N: usize>(
         return Err("unique match required".into());
     }
     let weights = hit.barycentric.ok_or("missing barycentric coordinates")?;
-    if !finite(weights)
-        || weights.iter().any(|&x| !(-1e-12..=1. + 1e-12).contains(&x))
-        || (weights.iter().sum::<f64>() - 1.).abs() > 1e-12
-    {
-        return Err("invalid barycentric coordinates".into());
+    Barycentric::new(weights)?.interpolate(values)
+}
+
+pub(crate) struct Barycentric(V);
+
+impl Barycentric {
+    pub fn new(weights: V) -> Result<Self, String> {
+        if !finite(weights)
+            || weights.iter().any(|&x| !(-1e-12..=1. + 1e-12).contains(&x))
+            || (weights.iter().sum::<f64>() - 1.).abs() > 1e-12
+        {
+            return Err("invalid barycentric coordinates".into());
+        }
+
+        Ok(Self(weights))
     }
-    let result = std::array::from_fn(|i| {
-        values[0][i] * weights[0] + values[1][i] * weights[1] + values[2][i] * weights[2]
-    });
-    if result.iter().any(|v| !v.is_finite()) {
-        return Err("nonfinite corner field".into());
+    pub fn interpolate<const N: usize>(&self, values: [[f64; N]; 3]) -> Result<[f64; N], String> {
+        let weights = self.0;
+        let result = std::array::from_fn(|i| {
+            values[0][i] * weights[0] + values[1][i] * weights[1] + values[2][i] * weights[2]
+        });
+        if result.iter().any(|v| !v.is_finite()) {
+            return Err("nonfinite corner field".into());
+        }
+        Ok(result)
     }
-    Ok(result)
 }
 
 pub fn correspond(request: CorrespondenceRequest) -> Result<CorrespondenceReport, String> {

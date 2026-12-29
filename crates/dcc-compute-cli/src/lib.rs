@@ -132,6 +132,13 @@ pub static OPERATIONS: &[Operation] = &[
         "mesh/transfer.json"
     ),
     operation!(
+        "mesh", "mesh", "follow", "compute_mesh_ops__follow_surface",
+        "Evaluate saved triangle anchors after deformation using stable face and corner IDs. No proximity fallback. Report missing, replaced or reversed faces.",
+        "mesh-follow", dcc_compute_mesh::follow::follow,
+        ports::Spec::new("object", "rows", ports::Array, "/unit", "world", Some("seconds")),
+        "mesh/follow.json"
+    ),
+    operation!(
         "particles", "particles", "neighbors", "compute_particle_ops__inspect_neighbors",
         "Read-only exact-radius particle neighbors in world metres for explicit original IDs, bounded output. Fixed positions; not a fluid solver.",
         "particle-neighbors", dcc_compute_particles::inspect_neighbors,
