@@ -3,9 +3,11 @@
 pub mod contact;
 pub mod correspondence;
 pub mod curve_sweep;
+pub mod distance;
 pub mod reference_projection;
 pub mod scene;
 pub mod spatial;
+mod topology;
 pub mod xpbd;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -344,7 +346,7 @@ impl Unit {
         }
     }
 }
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Object {
     pub id: String,
@@ -352,13 +354,13 @@ pub struct Object {
     pub vertices: Vec<Vertex>,
     pub faces: Vec<Face>,
 }
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Vertex {
     pub id: String,
     pub position: V,
 }
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Face {
     pub id: String,

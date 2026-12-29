@@ -155,6 +155,11 @@ pub static OPERATIONS: &[Operation] = &[
         "Create editable indexed geometry from an open centerline and circular or polygon profile using rotation-minimizing frames. Local fold diagnostics only.",
         "mesh-curve-sweep", dcc_compute_mesh::curve_sweep::editable_sweep
     ),
+    operation!(
+        "mesh", "mesh", "distance", "compute_mesh_ops__intrinsic_distance",
+        "Multi-source edge-path distances with explicit barriers. Optional finite-element heat comparison on uncut patches. No scene edits or exact geodesic claim.",
+        "mesh-distance", dcc_compute_mesh::distance::distances
+    ),
 ];
 
 pub fn capabilities() -> Value {

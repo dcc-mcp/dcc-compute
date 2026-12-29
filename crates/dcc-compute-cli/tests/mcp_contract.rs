@@ -76,6 +76,14 @@ const CASES: &[Case] = &[
         "mesh/curve-sweep.json",
         "schema_version",
     ),
+    (
+        "mesh",
+        "mesh",
+        "distance",
+        "compute_mesh_ops__intrinsic_distance",
+        "mesh/distance.json",
+        "schema_version",
+    ),
     // Each new operation must have a fixture independent of the dispatcher.
 ];
 
