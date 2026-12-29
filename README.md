@@ -9,7 +9,8 @@ SDK or binary release.
 
 - `dcc-compute-mesh`: typed snapshot quality inspection, explicit temporal primitive
   sweep, static/swept vertex-face and edge-edge contact, calibrated reference
-  projection, reusable padded AABB broad phase and bounded XPBD library primitives.
+  projection, deterministic surface correspondence, reusable padded AABB broad
+  phase and bounded XPBD library primitives.
 - `dcc-compute-particles`: exact-radius fixed-position neighbor SDK, on-demand and
   bounded CSR; library-only WCSPH reference state/step and explicit checkpoints.
 - `dcc-compute-texture`: deterministic CPU periodic scalar fields, editable PBR material
@@ -35,8 +36,9 @@ cargo run --locked -p dcc-compute-cli -- mesh contact examples/mesh/contact-swep
 cargo run --locked -p dcc-compute-cli -- particles neighbors examples/particles/neighbor-query.json
 ```
 
-The [agent cookbook](docs/agent-cookbook.md) includes a calibrated synthetic
-reference-projection input, success/refusal checks for all five operations,
+The [agent cookbook](docs/agent-cookbook.md) includes calibrated synthetic
+reference-projection and surface-correspondence inputs, success/refusal checks
+for the implemented operations,
 profile-specific builds, MCP discovery and an extension recipe. It requires no
 external account or user asset. `dcc-compute mcp-serve` is a stdio child process,
 not a network server. Only compiled capabilities are advertised. There is no

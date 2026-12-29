@@ -1,10 +1,14 @@
 # Integration architecture: independent compute modules (proposal)
 
 Status: proposed interface direction; tracked in
-[architecture issue #2](https://github.com/dcc-mcp/dcc-compute/issues/2). The mesh and particle reference kernels, native Rust SDKs, feature-selective
-unified CLI and five read-only stdio MCP tools are implemented.
+[architecture issue #2](https://github.com/dcc-mcp/dcc-compute/issues/2). The mesh,
+particle and texture reference kernels, native Rust SDKs, feature-selective
+unified CLI and nine read-only stdio MCP tools are implemented in the default
+profile. The mesh C ABI is an experimental inspect slice, with Python and
+Node.js consumer examples over the same contract.
 This
-document does not declare C++, Python or Node SDKs, DLLs, plugin loading,
+document does not declare a packaged C++, Python or Node SDK, general DLL
+coverage, plugin loading,
 rigging, motion, simulation or media production ready.
 
 ## One kernel, independent consumers
@@ -16,8 +20,9 @@ bindings all call that implementation and return the same receipt. Adapters
 own host data extraction and explicit scene editing. Compute APIs consume
 caller-supplied snapshots; never invent a host scene or silently repair it.
 
-Compile only the modules a consumer needs. Cargo features `mesh` and `particles`
-select actual dependencies; default enables both. Mesh-only advertises four tools,
+Compile only the modules a consumer needs. Cargo features `mesh`, `particles`
+and `texture` select actual dependencies; default enables all three. Mesh-only
+advertises six tools,
 particles-only one, and the transport-only profile none. Discovery lists only
 compiled operations. No placeholder tools for missing capabilities, no
 per-module agent/session manager. Establish artifact size, dependency closure,
@@ -25,10 +30,12 @@ cold startup and fixture timings for mesh-only before comparing a broader
 profile. Unsupported operations must return a typed error rather than silently
 load another module.
 
-## Versioned native ABI (future)
+## Versioned native ABI
 
-Add a separately versioned C-compatible `cdylib` interface when a binding is
-implemented. The following is an acceptance contract, not shipped symbols:
+The experimental `dcc-compute-mesh-c` crate ships a separately versioned
+C-compatible `cdylib` slice for read-only mesh inspection. The following is the
+boundary contract. It is not a claim that every mesh operation has an ABI
+export yet:
 
 - An ABI-version query and compiled-capability query identify the binary and
   compatible schema revisions before any invocation. A mismatched requested

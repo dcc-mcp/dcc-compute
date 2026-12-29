@@ -1,5 +1,5 @@
 #![cfg(feature = "mesh")]
-use dcc_compute_mesh::{Check, Snapshot, SweepRequest};
+use dcc_compute_mesh::{correspondence::CorrespondenceRequest, Check, Snapshot, SweepRequest};
 use serde_json::Value;
 use std::{path::PathBuf, process::Command};
 
@@ -126,6 +126,22 @@ fn indexed_components_and_broad_phase_are_independent_and_read_only() {
     assert_eq!(
         cli("inspect", &path),
         serde_json::json!({"ok":true,"report":r}).to_string()
+    );
+    assert_eq!(std::fs::read(path).unwrap(), raw);
+}
+
+#[test]
+fn correspondence_cli_parity_and_read_only_fixture() {
+    let path = example("correspondence.json");
+    let raw = std::fs::read(&path).unwrap();
+    let request: CorrespondenceRequest = serde_json::from_slice(&raw).unwrap();
+    let report = dcc_compute_mesh::correspondence::correspond(request).unwrap();
+    assert_eq!(report.results[0].status, "matched");
+    assert_eq!(report.results[1].status, "ambiguous");
+    assert_eq!(report.results[2].status, "unmapped");
+    assert_eq!(
+        cli("correspondence", &path),
+        serde_json::json!({"ok":true,"report":report}).to_string()
     );
     assert_eq!(std::fs::read(path).unwrap(), raw);
 }

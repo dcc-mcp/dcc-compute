@@ -9,6 +9,7 @@ use std::{
 const INSPECT: &str = "compute_mesh_ops__inspect_quality";
 const SWEPT: &str = "compute_mesh_ops__inspect_swept_primitives";
 const CONTACTS: &str = "compute_mesh_ops__query_contacts";
+const CORRESPONDENCE: &str = "compute_mesh_ops__query_surface_correspondence";
 const NEIGHBORS: &str = "compute_particle_ops__inspect_neighbors";
 struct Server {
     child: Child,
@@ -94,7 +95,7 @@ fn feature_profile_catalogue_and_disabled_domain_refusal() {
     s.init("2025-11-25");
     let l = s.rpc(json!(1), "tools/list", json!({}));
     let tools = l["result"]["tools"].as_array().unwrap();
-    let expected_count = (if cfg!(feature = "mesh") { 5 } else { 0 })
+    let expected_count = (if cfg!(feature = "mesh") { 6 } else { 0 })
         + (if cfg!(feature = "particles") { 1 } else { 0 })
         + (if cfg!(feature = "texture") { 2 } else { 0 });
     assert_eq!(tools.len(), expected_count);
@@ -110,6 +111,7 @@ fn feature_profile_catalogue_and_disabled_domain_refusal() {
         names.contains(&"compute_mesh_ops__query_scene_bounds"),
         cfg!(feature = "mesh")
     );
+    assert_eq!(names.contains(&CORRESPONDENCE), cfg!(feature = "mesh"));
     assert_eq!(names.contains(&NEIGHBORS), cfg!(feature = "particles"));
     assert_eq!(
         names.contains(&"compute_texture_ops__evaluate_field"),
@@ -201,7 +203,7 @@ fn actual_stdio_three_way_parity() {
     assert_eq!(r["result"]["serverInfo"]["name"], "dcc-compute");
     let l = s.rpc(json!(1), "tools/list", json!({}));
     let tools = l["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), if cfg!(feature = "texture") { 8 } else { 6 });
+    assert_eq!(tools.len(), if cfg!(feature = "texture") { 9 } else { 7 });
     for (name, op, file) in [
         (INSPECT, "inspect", "static-crossing.json"),
         (INSPECT, "inspect", "topology-broadphase.json"),
@@ -633,6 +635,58 @@ fn contact_sdk_cli_mcp_parity_and_refusal() {
         .unwrap()
         .contains("unknown field"));
 
+    s.close();
+}
+
+#[cfg(feature = "mesh")]
+#[test]
+fn correspondence_sdk_cli_mcp_parity_and_restrictions() {
+    let mut s = Server::new();
+    s.init("2025-11-25");
+    let list = s.rpc(json!(1), "tools/list", json!({}));
+    let tool = list["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == CORRESPONDENCE)
+        .unwrap();
+    assert_eq!(tool["annotations"]["readOnlyHint"], true);
+    assert_eq!(
+        tool["inputSchema"]["properties"]["schema_version"]["const"],
+        1
+    );
+
+    let path = fixture("correspondence.json");
+    let raw = std::fs::read(&path).unwrap();
+    let args: Value = serde_json::from_slice(&raw).unwrap();
+    let request: dcc_compute_mesh::correspondence::CorrespondenceRequest =
+        serde_json::from_value(args.clone()).unwrap();
+    let direct = dcc_compute_mesh::correspondence::correspond(request).unwrap();
+    let expected = json!({"ok":true,"report":direct}).to_string();
+
+    let cli = Command::new(env!("CARGO_BIN_EXE_dcc-compute"))
+        .args(["mesh", "correspondence"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(
+        cli.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cli.stderr)
+    );
+    assert_eq!(String::from_utf8(cli.stdout).unwrap().trim_end(), expected);
+
+    let mcp = s.rpc(
+        json!(2),
+        "tools/call",
+        json!({"name": CORRESPONDENCE, "arguments": args}),
+    );
+    assert_eq!(mcp["result"]["isError"], false);
+    assert_eq!(mcp["result"]["content"][0]["text"], expected);
+    assert_eq!(
+        mcp["result"]["structuredContent"],
+        json!({"ok":true,"report":direct})
+    );
     s.close();
 }
 

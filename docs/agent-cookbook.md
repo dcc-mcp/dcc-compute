@@ -1,7 +1,7 @@
 # Agent and extension developer cookbook (schema 1)
 
-This guide covers the experimental workspace at source revision
-`fd7769aadae304d4910a3d2b3e98e35d38591160` (workspace version `0.0.0`).
+This guide covers the experimental workspace at a caller-pinned source revision
+(workspace version `0.0.0`).
 Use a pinned source build; no packaged stable ABI or external SDK is assumed.
 The executable examples below are a smoke recipe, not a claim that every
 command was run on a real DCC host. The source revision's existing Compute checks run
@@ -36,9 +36,10 @@ these commands.
 | `mesh swept input.json` | `compute_mesh_ops__inspect_swept_primitives` | mesh | `mesh-swept.json` |
 | `mesh contact input.json` | `compute_mesh_ops__query_contacts` | mesh | `mesh-contact.json` |
 | `mesh reference-projection input.json` | `compute_mesh_ops__project_reference` | mesh | `mesh-reference-projection.json` |
+| `mesh correspondence input.json` | `compute_mesh_ops__query_surface_correspondence` | mesh | `mesh-correspondence.json` |
 | `particles neighbors input.json` | `compute_particle_ops__inspect_neighbors` | particles | `particle-neighbors.json` |
 
-Tools/list counts: both = 5; mesh-only = 4; particles-only = 1; none = 0.
+Tools/list counts: default = 9; mesh-only = 6; particles-only = 1; none = 0.
 An unavailable compiled domain reports an explicit error rather than silently
 loading another module. The schema files, `tools/list` and typed Rust boundary
 are the sources of truth; this table is checked by the smoke recipe below.
@@ -80,6 +81,10 @@ Expected fields (source contract, not a substitute for the full receipt):
   in `[0,1]`, distance, uncertainty and evaluation count.
 - `mesh reference-projection`: 100x100 calibrated synthetic square, 1,600
   reference, candidate and intersection pixels, IoU 1.0, no extra/missing pixels.
+- `mesh correspondence`: the checked-in fixture returns one `matched`, one
+  `ambiguous` seam result with two stable face identities, and one `unmapped`
+  max-distance refusal. The result also reports physical distance, barycentric
+  coordinates and indexed candidate counts.
 - `particles neighbors`: rows in requested original ID order 90,100,5;
   neighbors for 90 are 2,5,80; ID 100 is empty. Exact radius inclusion and
   distinct coincident IDs are intentional.
@@ -158,6 +163,11 @@ def check_report(op, report):
         assert report["reference_pixels"] == report["intersection_pixels"] == 1600
         assert report["candidate_pixels"] == 1600
         assert report["extra"]["pixel_count"] == report["missing"]["pixel_count"] == 0
+    elif op == "correspondence":
+        rows = report["results"]
+        assert [row["status"] for row in rows] == ["matched", "ambiguous", "unmapped"]
+        assert rows[0]["barycentric"] == [0.5, 0.25, 0.25]
+        assert len(rows[1]["tie_face_ids"]) == 2
     elif op == "neighbors":
         rows = report["rows"]
         assert [row["source_id"] for row in rows] == [90, 100, 5]
@@ -195,6 +205,8 @@ with tempfile.TemporaryDirectory() as tmp:
          "mesh-contact.json", root / "examples/mesh/contact-static-vf.json", mesh),
         ("mesh", "reference-projection", "compute_mesh_ops__project_reference",
          "mesh-reference-projection.json", proj, mesh),
+        ("mesh", "correspondence", "compute_mesh_ops__query_surface_correspondence",
+         "mesh-correspondence.json", root / "examples/mesh/correspondence.json", mesh),
         ("particles", "neighbors", "compute_particle_ops__inspect_neighbors",
          "particle-neighbors.json", root / "examples/particles/neighbor-query.json", particles),
     ]

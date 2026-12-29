@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "revision": "correspondence-fixture-r1",
+  "unit": "meters",
+  "tolerance_m": 0.000001,
+  "faces": [
+    {
+      "object_id": "panel",
+      "face_id": "left",
+      "component_id": "body",
+      "material_id": "paint",
+      "chart_id": "uv-left",
+      "vertices": [[0, 0, 0], [1, 0, 0], [0, 1, 0]]
+    },
+    {
+      "object_id": "panel",
+      "face_id": "right",
+      "component_id": "trim",
+      "material_id": "metal",
+      "chart_id": "uv-right",
+      "vertices": [[1, 0, 0], [1, 1, 0], [0, 1, 0]]
+    }
+  ],
+  "queries": [
+    { "id": "body-center", "position": [0.25, 0.25, 0.02], "component_id": "body" },
+    { "id": "seam", "position": [0.5, 0.5, 0.01], "max_distance_m": 0.1 },
+    { "id": "outside", "position": [2, 2, 0], "max_distance_m": 0.05 }
+  ]
+}
