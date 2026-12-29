@@ -1,4 +1,6 @@
-//! Strict convex-shell skeleton validation and two explicit weighting baselines.
+//! Skeleton containment, binding and read-only analysis of existing skins.
+pub mod fit;
+mod snapshot;
 pub mod verify;
 use crate::{
     dot, edit, finite, len, mul, point_seg, sub,
