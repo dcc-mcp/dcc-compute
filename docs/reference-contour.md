@@ -1,5 +1,9 @@
 # mesh reference-contour
 
+For an optional real RGB-D benchmark, see the
+[LINEMOD four-view experiment](linemod.md). Its two held-out views
+share no images with the width search.
+
 Use the same input as [reference projection](mesh-contract.md).
 The bounded contour operation caps the product of contour lengths at
 eight million and the raster size at 262,144 pixels. Projection shares
