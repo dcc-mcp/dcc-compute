@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "revision": "pair-v1",
+  "state": {
+    "revision": "pair-v1",
+    "time_s": 0,
+    "step_index": 0,
+    "pieces": [
+      {
+        "id": "left",
+        "face_ids": ["left-shell"],
+        "material_id": "steel",
+        "mass_kg": 1,
+        "inertia_kg_m2": 0.004,
+        "radius_m": 0.1,
+        "center_m": [-0.3, 0.3, 0],
+        "velocity_m_s": [2, 0, 0],
+        "angular_velocity_rad_s": [0, 0, 0],
+        "rotation_xyzw": [0, 0, 0, 1],
+        "pinned": false
+      },
+      {
+        "id": "right",
+        "face_ids": ["right-shell"],
+        "material_id": "steel",
+        "mass_kg": 1,
+        "inertia_kg_m2": 0.004,
+        "radius_m": 0.1,
+        "center_m": [0.3, 0.3, 0],
+        "velocity_m_s": [-2, 0, 0],
+        "angular_velocity_rad_s": [0, 0, 0],
+        "rotation_xyzw": [0, 0, 0, 1],
+        "pinned": false
+      }
+    ],
+    "bonds": [],
+    "joints": []
+  },
+  "gravity_m_s2": [0, 0, 0],
+  "floor_y_m": null,
+  "dt_s": 0.025,
+  "steps": 8,
+  "iterations": 24,
+  "restitution": 1,
+  "restitution_threshold_m_s": 0.05,
+  "friction": 0.3,
+  "max_kinetic_j": 200,
+  "max_penetration_m": 0.000001,
+  "max_joint_error_m": 0.000001,
+  "forces_n": {},
+  "torques_nm": {}
+}

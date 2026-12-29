@@ -188,6 +188,14 @@ const CASES: &[Case] = &[
         "soft-body/deform.json",
         "schema_version",
     ),
+    (
+        "rigid",
+        "rigid",
+        "step",
+        "compute_rigid_ops__step",
+        "rigid/step.json",
+        "schema_version",
+    ),
     // Each new operation must have a fixture independent of the dispatcher.
 ];
 
@@ -195,6 +203,7 @@ fn enabled(feature: &str) -> bool {
     match feature {
         "cloth" => cfg!(feature = "cloth"),
         "soft-body" => cfg!(feature = "soft-body"),
+        "rigid" => cfg!(feature = "rigid"),
         "scene" => cfg!(feature = "scene"),
         "motion" => cfg!(feature = "motion"),
         "render" => cfg!(feature = "render"),

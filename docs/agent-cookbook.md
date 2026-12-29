@@ -21,7 +21,7 @@ vx cargo build --locked --release -p dcc-compute-cli --no-default-features --tar
 vx python examples/smoke.py target/empty/release/dcc-compute --features
 
 vx cargo build --locked --release -p dcc-compute-cli --all-features --target-dir target/full
-vx python examples/smoke.py target/full/release/dcc-compute --features mesh particles texture scene motion render media cloth soft-body
+vx python examples/smoke.py target/full/release/dcc-compute --features mesh particles texture scene motion render media cloth soft-body rigid
 ```
 
 The [smoke program](../examples/smoke.py) reads the registry's fixture
@@ -39,7 +39,7 @@ shown below. Treat a deployed binary's catalogue as authoritative.
 | particles | 2 | 2 |
 | texture | 7 | 6 |
 | default | 24 | 23 |
-| all | 31 | 30 |
+| all | 32 | 31 |
 
 ## CLI receipts
 
