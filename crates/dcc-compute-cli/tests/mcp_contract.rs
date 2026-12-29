@@ -68,6 +68,14 @@ const CASES: &[Case] = &[
         "particles/dynamics.json",
         "schema_version",
     ),
+    (
+        "mesh",
+        "mesh",
+        "curve-sweep",
+        "compute_mesh_ops__sweep_curve",
+        "mesh/curve-sweep.json",
+        "schema_version",
+    ),
     // Each new operation must have a fixture independent of the dispatcher.
 ];
 

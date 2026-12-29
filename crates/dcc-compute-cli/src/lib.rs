@@ -150,6 +150,11 @@ pub static OPERATIONS: &[Operation] = &[
         "Inspect or step bounded WCSPH particle snapshots with explicit SI units, boundary diagnostics and resumable checkpoints.",
         "particles-dynamics", dcc_compute_particles::dynamics::dynamics
     ),
+    operation!(
+        "mesh", "mesh", "curve-sweep", "compute_mesh_ops__sweep_curve",
+        "Create editable indexed geometry from an open centerline and circular or polygon profile using rotation-minimizing frames. Local fold diagnostics only.",
+        "mesh-curve-sweep", dcc_compute_mesh::curve_sweep::editable_sweep
+    ),
 ];
 
 pub fn capabilities() -> Value {

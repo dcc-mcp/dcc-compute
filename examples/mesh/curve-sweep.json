@@ -1,0 +1,79 @@
+{
+  "schema_version": 1,
+  "revision": "handle-r1",
+  "unit": "centimeters",
+  "profile": {
+    "kind": "circle",
+    "samples": 12
+  },
+  "initial_normal": [0, 0, 1],
+  "cap_start": true,
+  "cap_end": true,
+  "sections": [
+    {
+      "section_id": "ring-0",
+      "position": [-6, 0, 0.3],
+      "radius": 0.72
+    },
+    {
+      "section_id": "ring-1",
+      "position": [-5, -0.8, 0.259808],
+      "radius": 0.48
+    },
+    {
+      "section_id": "ring-2",
+      "position": [-4, -1.385641, 0.15],
+      "radius": 0.48
+    },
+    {
+      "section_id": "ring-3",
+      "position": [-3, -1.6, 0],
+      "radius": 0.48
+    },
+    {
+      "section_id": "ring-4",
+      "position": [-2, -1.385641, -0.15],
+      "radius": 0.48
+    },
+    {
+      "section_id": "ring-5",
+      "position": [-1, -0.8, -0.259808],
+      "radius": 0.48
+    },
+    {
+      "section_id": "ring-6",
+      "position": [0, 0, -0.3],
+      "radius": 0.48
+    },
+    {
+      "section_id": "ring-7",
+      "position": [1, 0.8, -0.259808],
+      "radius": 0.48
+    },
+    {
+      "section_id": "ring-8",
+      "position": [2, 1.385641, -0.15],
+      "radius": 0.48
+    },
+    {
+      "section_id": "ring-9",
+      "position": [3, 1.6, 0],
+      "radius": 0.48
+    },
+    {
+      "section_id": "ring-10",
+      "position": [4, 1.385641, 0.15],
+      "radius": 0.48
+    },
+    {
+      "section_id": "ring-11",
+      "position": [5, 0.8, 0.259808],
+      "radius": 0.48
+    },
+    {
+      "section_id": "ring-12",
+      "position": [6, 0, 0.3],
+      "radius": 0.72
+    }
+  ]
+}

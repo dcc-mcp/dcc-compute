@@ -49,7 +49,7 @@ pub struct CurveSection {
 
 /// Cross-section profile specification (closed 2D loop in the local `(normal, binormal)` plane).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ProfileSpec {
     /// Regular unit circle with `samples` vertices starting at `+normal` (angle 0).
     Circle { samples: usize },
@@ -263,6 +263,50 @@ pub struct SweepReport {
     pub metrics: SweepMetrics,
     pub local_fold_findings: Vec<LocalFoldFinding>,
     pub baseline_comparison: BaselineComparison,
+}
+
+/// Stable editable transport result. Timing and process-specific observations
+/// are available separately through the instrumented Rust sweep.
+#[derive(Debug, Serialize)]
+pub struct EditableSweep {
+    pub schema_version: u32,
+    pub scope: String,
+    pub quality_status: SweepQualityStatus,
+    pub is_clean: bool,
+    pub geometry_digest: String,
+    pub source_record: ParametricSourceRecord,
+    pub frames: Vec<SectionFrame>,
+    pub mesh: SweptMesh,
+    pub metrics: SweepMetrics,
+    pub local_fold_findings: Vec<LocalFoldFinding>,
+}
+
+pub fn editable_sweep(req: SweepRequest) -> Result<EditableSweep, String> {
+    let profile_size = match &req.profile {
+        ProfileSpec::Circle { samples } => *samples,
+        ProfileSpec::Polygon { points } => points.len(),
+    };
+    if req.sections.len() > 4096
+        || profile_size > 512
+        || req.sections.len() * profile_size > 16384
+        || req.revision.len() > 256
+        || req.sections.iter().any(|s| s.section_id.len() > 80)
+    {
+        return Err("editable sweep transport budget exceeded".into());
+    }
+    let r = sweep_curve(&req).map_err(|e| e.to_string())?;
+    Ok(EditableSweep {
+        schema_version: r.schema_version,
+        scope: r.scope,
+        quality_status: r.quality_status,
+        is_clean: r.is_clean,
+        geometry_digest: r.geometry_digest,
+        source_record: r.source_record,
+        frames: r.frames,
+        mesh: r.mesh,
+        metrics: r.metrics,
+        local_fold_findings: r.local_fold_findings,
+    })
 }
 
 /// Compute a deterministic host-neutral open-curve sweep with RMF framing,
