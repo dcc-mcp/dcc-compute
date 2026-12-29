@@ -1,0 +1,113 @@
+{
+  "schema_version": 1,
+  "revision": "fold-v1",
+  "unit": "meters",
+  "sources": ["a0"],
+  "radius_m": 1.2,
+  "object": {
+    "id": "fold",
+    "transform_determinant": 1,
+    "vertices": [
+      {
+        "id": "a0",
+        "position": [0, 0, 0]
+      },
+      {
+        "id": "a1",
+        "position": [0, 1, 0]
+      },
+      {
+        "id": "b0",
+        "position": [1, 0, 0]
+      },
+      {
+        "id": "b1",
+        "position": [1, 1, 0]
+      },
+      {
+        "id": "c0",
+        "position": [2, 0, 0]
+      },
+      {
+        "id": "c1",
+        "position": [2, 1, 0]
+      },
+      {
+        "id": "k0",
+        "position": [2, 0, 0.01]
+      },
+      {
+        "id": "k1",
+        "position": [2, 1, 0.01]
+      },
+      {
+        "id": "d0",
+        "position": [1, 0, 0.01]
+      },
+      {
+        "id": "d1",
+        "position": [1, 1, 0.01]
+      },
+      {
+        "id": "e0",
+        "position": [0, 0, 0.01]
+      },
+      {
+        "id": "e1",
+        "position": [0, 1, 0.01]
+      }
+    ],
+    "faces": [
+      {
+        "id": "f0",
+        "component_id": "front",
+        "vertices": [0, 2, 1]
+      },
+      {
+        "id": "f1",
+        "component_id": "front",
+        "vertices": [1, 2, 3]
+      },
+      {
+        "id": "f2",
+        "component_id": "front",
+        "vertices": [2, 4, 3]
+      },
+      {
+        "id": "f3",
+        "component_id": "front",
+        "vertices": [3, 4, 5]
+      },
+      {
+        "id": "f4",
+        "component_id": "rear",
+        "vertices": [4, 6, 5]
+      },
+      {
+        "id": "f5",
+        "component_id": "rear",
+        "vertices": [5, 6, 7]
+      },
+      {
+        "id": "f6",
+        "component_id": "rear",
+        "vertices": [6, 8, 7]
+      },
+      {
+        "id": "f7",
+        "component_id": "rear",
+        "vertices": [7, 8, 9]
+      },
+      {
+        "id": "f8",
+        "component_id": "rear",
+        "vertices": [8, 10, 9]
+      },
+      {
+        "id": "f9",
+        "component_id": "rear",
+        "vertices": [9, 10, 11]
+      }
+    ]
+  }
+}
