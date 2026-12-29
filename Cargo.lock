@@ -7,6 +7,7 @@ name = "dcc-compute-cli"
 version = "0.0.0"
 dependencies = [
  "dcc-compute-mesh",
+ "dcc-compute-motion",
  "dcc-compute-particles",
  "dcc-compute-scene",
  "dcc-compute-texture",
@@ -27,6 +28,14 @@ name = "dcc-compute-mesh-c"
 version = "0.0.0"
 dependencies = [
  "dcc-compute-mesh",
+ "serde_json",
+]
+
+[[package]]
+name = "dcc-compute-motion"
+version = "0.0.0"
+dependencies = [
+ "serde",
  "serde_json",
 ]
 

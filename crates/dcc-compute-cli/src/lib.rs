@@ -180,6 +180,11 @@ pub static OPERATIONS: &[Operation] = &[
         "Sample a rooted planar strand with XPBD stretch and optional bend chords against a Y floor. No twist or arbitrary contact.",
         "hair-strand", dcc_compute_mesh::strand::simulate
     ),
+    operation!(
+        "motion", "motion", "reduce", "compute_motion_ops__reduce_keys",
+        "Reduce editable rigid hierarchy tracks under scalar, local and world motion budgets. Protect events and STEP discontinuities.",
+        "motion-reduce", dcc_compute_motion::reduce
+    ),
 ];
 
 pub fn capabilities() -> Value {

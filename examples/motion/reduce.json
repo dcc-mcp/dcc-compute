@@ -1,0 +1,125 @@
+{
+  "schema_version": 1,
+  "revision": "reach-1",
+  "clip": {
+    "duration_s": 1,
+    "joints": [
+      {
+        "id": "root",
+        "translation_m": [0, 0, 0],
+        "rotation_xyzw": [0, 0, 0, 1]
+      },
+      {
+        "id": "hand",
+        "parent": "root",
+        "translation_m": [1, 0, 0],
+        "rotation_xyzw": [0, 0, 0, 1]
+      }
+    ],
+    "tracks": [
+      {
+        "id": "move",
+        "channel": "translation_m",
+        "interpolation": "linear",
+        "joint_id": "root",
+        "keys": [
+          {
+            "id": "k0",
+            "time_s": 0,
+            "value": [0, 0, 0],
+            "protected": false
+          },
+          {
+            "id": "k1",
+            "time_s": 0.125,
+            "value": [0.125, 0, 0],
+            "protected": false
+          },
+          {
+            "id": "k2",
+            "time_s": 0.25,
+            "value": [0.25, 0, 0],
+            "protected": false
+          },
+          {
+            "id": "k3",
+            "time_s": 0.375,
+            "value": [0.375, 0, 0],
+            "protected": false
+          },
+          {
+            "id": "contact",
+            "time_s": 0.5,
+            "value": [0.5, 0, 0],
+            "protected": true
+          },
+          {
+            "id": "k5",
+            "time_s": 0.625,
+            "value": [0.625, 0, 0],
+            "protected": false
+          },
+          {
+            "id": "k6",
+            "time_s": 0.75,
+            "value": [0.75, 0, 0],
+            "protected": false
+          },
+          {
+            "id": "k7",
+            "time_s": 0.875,
+            "value": [0.875, 0, 0],
+            "protected": false
+          },
+          {
+            "id": "k8",
+            "time_s": 1,
+            "value": [1, 0, 0],
+            "protected": false
+          }
+        ]
+      },
+      {
+        "id": "hold",
+        "channel": "scalar",
+        "interpolation": "step",
+        "joint_id": "hand",
+        "keys": [
+          {
+            "id": "s0",
+            "time_s": 0,
+            "value": [0]
+          },
+          {
+            "id": "s1",
+            "time_s": 0.25,
+            "value": [0]
+          },
+          {
+            "id": "s2",
+            "time_s": 0.5,
+            "value": [1]
+          },
+          {
+            "id": "s3",
+            "time_s": 0.75,
+            "value": [1]
+          },
+          {
+            "id": "s4",
+            "time_s": 1,
+            "value": [1]
+          }
+        ]
+      }
+    ]
+  },
+  "limits": {
+    "scalar": 0.0001,
+    "local_m": 0.0001,
+    "local_deg": 0.1,
+    "world_m": 0.001,
+    "world_deg": 0.1
+  },
+  "subdivisions": 8
+}

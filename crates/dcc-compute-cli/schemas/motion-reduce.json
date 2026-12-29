@@ -1,0 +1,169 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "revision": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "clip": {
+      "type": "object",
+      "properties": {
+        "joints": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "parent": {
+                "type": ["string", "null"]
+              },
+              "translation_m": {
+                "type": "array",
+                "items": { "type": "number" },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              "rotation_xyzw": {
+                "type": "array",
+                "items": { "type": "number" },
+                "minItems": 4,
+                "maxItems": 4
+              },
+              "inverse_bind": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "array",
+                      "items": { "type": "number" },
+                      "minItems": 4,
+                      "maxItems": 4
+                    },
+                    "minItems": 4,
+                    "maxItems": 4
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": ["id", "translation_m", "rotation_xyzw"],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 256
+        },
+        "tracks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "joint_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "channel": {
+                "type": "string",
+                "enum": ["translation_m", "rotation_xyzw", "scalar"]
+              },
+              "interpolation": {
+                "type": "string",
+                "enum": ["linear", "step"]
+              },
+              "keys": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 256
+                    },
+                    "time_s": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "value": {
+                      "type": "array",
+                      "items": { "type": "number" },
+                      "minItems": 1,
+                      "maxItems": 4
+                    },
+                    "protected": { "type": "boolean" }
+                  },
+                  "required": ["id", "time_s", "value"],
+                  "additionalProperties": false
+                },
+                "minItems": 1,
+                "maxItems": 1024
+              }
+            },
+            "required": ["id", "joint_id", "channel", "interpolation", "keys"],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 256
+        },
+        "duration_s": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 100000000
+        }
+      },
+      "required": ["joints", "tracks", "duration_s"],
+      "additionalProperties": false
+    },
+    "limits": {
+      "type": "object",
+      "properties": {
+        "scalar": {
+          "type": "number",
+          "minimum": 0
+        },
+        "local_m": {
+          "type": "number",
+          "minimum": 0
+        },
+        "local_deg": {
+          "type": "number",
+          "minimum": 0
+        },
+        "world_m": {
+          "type": "number",
+          "minimum": 0
+        },
+        "world_deg": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": ["scalar", "local_m", "local_deg", "world_m", "world_deg"],
+      "additionalProperties": false
+    },
+    "subdivisions": {
+      "type": "integer",
+      "minimum": 2,
+      "maximum": 64
+    }
+  },
+  "required": ["schema_version", "revision", "clip", "limits", "subdivisions"],
+  "additionalProperties": false
+}
