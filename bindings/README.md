@@ -1,6 +1,8 @@
 # Cross-platform JSON clients
 
 Build once per target and profile, then distribute the selected binary and client.
+The examples use [vx](https://github.com/loonghao/vx) to run Rust tools.
+With the Rust toolchain already on PATH, omit the `vx` prefix.
 
 ```sh
 vx cargo build --release --locked -p dcc-compute-cli --no-default-features --features mesh --target-dir target/mesh
