@@ -96,7 +96,8 @@
       }
     },
     "compare_refit_with_rebuild": { "type": "boolean" },
-    "include_world_bounds": { "type": "boolean" }
+    "include_world_bounds": { "type": "boolean" },
+    "include_changes": { "type": "boolean" }
   },
   "required": ["schema_version", "unit", "revision", "prototypes", "occurrences"],
   "additionalProperties": false,

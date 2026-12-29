@@ -998,7 +998,8 @@ fn scene_bounds_mcp_and_cli_parity_and_refusal() {
                 }
             }
         ],
-        "compare_refit_with_rebuild": true
+        "compare_refit_with_rebuild": true,
+        "include_changes": true
     });
 
     let mut s = Server::new();
@@ -1016,6 +1017,14 @@ fn scene_bounds_mcp_and_cli_parity_and_refusal() {
     assert_eq!(report["refit_matches_rebuild"], true);
     assert_eq!(report["region_results"][0]["id"], "old_probe");
     assert_eq!(report["region_results"][0]["candidate_count"], 0);
+    assert_eq!(
+        report["region_results"][0]["changes"],
+        json!({"entered": [], "exited": ["occ_precision"]})
+    );
+    assert_eq!(
+        report["region_results"][1]["changes"],
+        json!({"entered": ["occ_precision"], "exited": []})
+    );
     assert_eq!(report["region_results"][1]["id"], "new_probe");
     assert_eq!(
         report["region_results"][1]["occurrence_ids"],
@@ -1039,13 +1048,31 @@ fn scene_bounds_mcp_and_cli_parity_and_refusal() {
     s.close();
 
     // CLI smoke test using a temporary file.
-    let tmp = std::env::temp_dir().join("dcc_compute_scene_bounds_test.json");
+    let tmp = std::env::temp_dir().join(format!(
+        "dcc_compute_scene_bounds_{}.json",
+        std::process::id()
+    ));
     std::fs::write(&tmp, payload.to_string()).unwrap();
     let out = cli("scene-bounds", &tmp);
     let _ = std::fs::remove_file(&tmp);
     let cli_json: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(cli_json["ok"], true);
     assert_eq!(cli_json["report"]["refit_matches_rebuild"], true);
+    let sdk =
+        dcc_compute_mesh::scene::evaluate_scene_bounds(serde_json::from_value(payload).unwrap())
+            .unwrap();
+    let stable = |mut value: Value| {
+        let measurements = value.as_object_mut().unwrap().remove("timings_ms").unwrap();
+        assert!(measurements
+            .as_object()
+            .unwrap()
+            .values()
+            .all(|v| v.as_f64().unwrap() >= 0.0));
+        value
+    };
+    let expected = stable(serde_json::to_value(sdk).unwrap());
+    assert_eq!(expected, stable(report.clone()));
+    assert_eq!(expected, stable(cli_json["report"].clone()));
     assert_eq!(
         cli_json["report"]["region_results"][1]["occurrence_ids"],
         json!(["occ_precision"])

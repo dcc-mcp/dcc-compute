@@ -182,6 +182,8 @@ pub struct SceneBoundsRequest {
     pub compare_refit_with_rebuild: bool,
     #[serde(default)]
     pub include_world_bounds: bool,
+    #[serde(default)]
+    pub include_changes: bool,
 }
 
 /// Result of a single named spatial query, sorted deterministically by occurrence ID.
@@ -190,6 +192,8 @@ pub struct QueryResult {
     pub id: String,
     pub candidate_count: usize,
     pub occurrence_ids: Vec<OccurrenceId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changes: Option<MembershipChange>,
 }
 
 /// Computed world AABB for a single occurrence.
@@ -822,13 +826,78 @@ impl SceneIndex {
     }
 }
 
-/// Evaluate a full typed `SceneBoundsRequest` (build, optional refit, batch queries,
-/// optional refit-vs-rebuild verification).
-pub fn evaluate_scene_bounds(req: SceneBoundsRequest) -> Result<SceneBoundsReport, String> {
-    if req.schema_version != 1 {
-        return Err("unsupported scene bounds schema_version (expected 1)".into());
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MembershipChange {
+    pub entered: Vec<OccurrenceId>,
+    pub exited: Vec<OccurrenceId>,
+}
+fn run_queries(
+    index: &SceneIndex,
+    req: &SceneBoundsRequest,
+) -> Result<(Vec<QueryResult>, Vec<QueryResult>), String> {
+    let mut region_results = Vec::with_capacity(req.region_queries.len());
+    for q in &req.region_queries {
+        let ids = index.query_region(q.bounds.to_aabb()?)?;
+        region_results.push(QueryResult {
+            id: q.id.clone(),
+            candidate_count: ids.len(),
+            occurrence_ids: ids,
+            changes: None,
+        });
+    }
+    let mut frustum_results = Vec::with_capacity(req.frustum_queries.len());
+    for q in &req.frustum_queries {
+        let ids = index.query_frustum(&q.frustum)?;
+        frustum_results.push(QueryResult {
+            id: q.id.clone(),
+            candidate_count: ids.len(),
+            occurrence_ids: ids,
+            changes: None,
+        });
     }
 
+    Ok((region_results, frustum_results))
+}
+
+// JSON strings can expand up to sixfold when control bytes are escaped.
+// Account for the quotes and a separator without allocating a second ID.
+fn candidate_bytes(id: &str) -> usize {
+    id.bytes().fold(3usize, |size, b| {
+        size.saturating_add(match b {
+            b'"' | b'\\' | 8 | 9 | 10 | 12 | 13 => 2,
+            0..=31 => 6,
+            _ => 1,
+        })
+    })
+}
+
+fn validate_batch(req: &SceneBoundsRequest) -> Result<(), String> {
+    let query_count = req
+        .region_queries
+        .len()
+        .saturating_add(req.frustum_queries.len());
+    if (req.include_changes || req.compare_refit_with_rebuild)
+        && (req.refit.as_ref().is_none_or(|r| r.updates.is_empty()) || query_count == 0)
+    {
+        return Err("membership or rebuild comparison requires updates and queries".into());
+    }
+    let bytes = req.occurrences.iter().fold(0usize, |size, o| {
+        size.saturating_add(candidate_bytes(&o.id.0))
+    });
+    if query_count > 4096
+        || req.occurrences.len() > 100000
+        || req.prototypes.len() > 100000
+        || req
+            .refit
+            .as_ref()
+            .is_some_and(|s| s.updates.len() > req.occurrences.len())
+        || bytes
+            .saturating_mul(query_count)
+            .saturating_mul(if req.include_changes { 2 } else { 1 })
+            > 16 * 1024 * 1024
+    {
+        return Err("scene request or potential candidate output exceeds batch budget".into());
+    }
     // Validate unique non-empty query IDs upfront.
     let mut region_ids = BTreeSet::new();
     for q in &req.region_queries {
@@ -843,10 +912,25 @@ pub fn evaluate_scene_bounds(req: SceneBoundsRequest) -> Result<SceneBoundsRepor
         }
     }
 
+    Ok(())
+}
+
+/// Evaluate a full typed `SceneBoundsRequest` (build, optional refit, batch queries,
+/// optional refit-vs-rebuild verification).
+pub fn evaluate_scene_bounds(req: SceneBoundsRequest) -> Result<SceneBoundsReport, String> {
+    if req.schema_version != 1 {
+        return Err("unsupported scene bounds schema_version (expected 1)".into());
+    }
+    validate_batch(&req)?;
     let t_build = Instant::now();
     let mut index = SceneIndex::build(req.unit, req.revision, &req.prototypes, &req.occurrences)?;
     let build_ms = t_build.elapsed().as_secs_f64() * 1000.0;
 
+    let previous = if req.include_changes {
+        Some(run_queries(&index, &req)?)
+    } else {
+        None
+    };
     let mut refit_applied = false;
     let mut refit_updated_count = 0;
     let mut refit_dirty_nodes = 0;
@@ -861,27 +945,28 @@ pub fn evaluate_scene_bounds(req: SceneBoundsRequest) -> Result<SceneBoundsRepor
     }
 
     let t_query = Instant::now();
-    let mut region_results = Vec::with_capacity(req.region_queries.len());
-    for q in &req.region_queries {
-        let ids = index.query_region(q.bounds.to_aabb()?)?;
-        region_results.push(QueryResult {
-            id: q.id.clone(),
-            candidate_count: ids.len(),
-            occurrence_ids: ids,
-        });
-    }
-    let mut frustum_results = Vec::with_capacity(req.frustum_queries.len());
-    for q in &req.frustum_queries {
-        let ids = index.query_frustum(&q.frustum)?;
-        frustum_results.push(QueryResult {
-            id: q.id.clone(),
-            candidate_count: ids.len(),
-            occurrence_ids: ids,
-        });
+    let (mut region_results, mut frustum_results) = run_queries(&index, &req)?;
+    if let Some((old_regions, old_frusta)) = previous {
+        for (now, before) in region_results
+            .iter_mut()
+            .chain(&mut frustum_results)
+            .zip(old_regions.into_iter().chain(old_frusta))
+        {
+            let membership = |a: &[OccurrenceId], b: &[OccurrenceId]| {
+                a.iter()
+                    .filter(|id| b.binary_search(id).is_err())
+                    .cloned()
+                    .collect()
+            };
+            now.changes = Some(MembershipChange {
+                entered: membership(&now.occurrence_ids, &before.occurrence_ids),
+                exited: membership(&before.occurrence_ids, &now.occurrence_ids),
+            })
+        }
     }
     let query_ms = t_query.elapsed().as_secs_f64() * 1000.0;
 
-    let refit_matches_rebuild = if req.compare_refit_with_rebuild && refit_applied {
+    let refit_matches_rebuild = if req.compare_refit_with_rebuild {
         let rebuilt = index.rebuild();
         let mut matched = true;
         for (q, res) in req.region_queries.iter().zip(&region_results) {
@@ -1559,7 +1644,7 @@ mod tests {
             })
             .collect();
 
-        let occs: Vec<_> = (0..occ_count)
+        let mut occs: Vec<_> = (0..occ_count)
             .map(|i| {
                 let p = (rng.next_u64() as usize) % proto_count;
                 let mirror = if rng.next_u64().is_multiple_of(10) {
@@ -1602,6 +1687,12 @@ mod tests {
         let f_before = idx.query_frustum(&frustum).unwrap();
         let query_ms = t_query.elapsed().as_secs_f64() * 1000.0;
 
+        let map = protos
+            .iter()
+            .map(|p| (p.id.clone(), p.local_bounds.to_aabb().unwrap()))
+            .collect();
+        assert_eq!(r_before, oracle_region_query(&map, &occs, region));
+        assert_eq!(f_before, oracle_frustum_query(&map, &occs, &frustum));
         let updates: Vec<_> = (0..occ_count)
             .step_by(100)
             .map(|i| OccurrenceUpdate {
@@ -1628,7 +1719,17 @@ mod tests {
 
         let r_refit = idx.query_region(region).unwrap();
         let f_refit = idx.query_frustum(&frustum).unwrap();
+        for (i, change) in (0..occ_count).step_by(100).zip(&updates) {
+            occs[i].world_transform = change.world_transform;
+        }
+        assert_eq!(r_refit, oracle_region_query(&map, &occs, region));
+        assert_eq!(f_refit, oracle_frustum_query(&map, &occs, &frustum));
+        let before_rebuild = Instant::now();
         let rebuilt = idx.rebuild();
+        println!(
+            "rebuild_ms={:.3}",
+            before_rebuild.elapsed().as_secs_f64() * 1000.
+        );
         assert_eq!(r_refit, rebuilt.query_region(region).unwrap());
         assert_eq!(f_refit, rebuilt.query_frustum(&frustum).unwrap());
 
