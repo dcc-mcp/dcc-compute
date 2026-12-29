@@ -1,0 +1,83 @@
+{
+  "schema_version": 1,
+  "revision": "shot-v1",
+  "assets": [
+    {
+      "id": "texture",
+      "kind": "texture",
+      "revision": 1,
+      "digest": "texture-v1",
+      "measured_ms": null
+    },
+    {
+      "id": "paint",
+      "kind": "material",
+      "revision": 1,
+      "digest": "paint-v1",
+      "measured_ms": 1
+    },
+    {
+      "id": "left",
+      "kind": "object",
+      "revision": 1,
+      "digest": "left-v1",
+      "measured_ms": 2
+    },
+    {
+      "id": "right",
+      "kind": "object",
+      "revision": 1,
+      "digest": "right-v1",
+      "measured_ms": 3
+    },
+    {
+      "id": "shot",
+      "kind": "shot",
+      "revision": 1,
+      "digest": "shot-v1",
+      "measured_ms": null
+    },
+    {
+      "id": "other",
+      "kind": "mesh",
+      "revision": 1,
+      "digest": "other-v1",
+      "measured_ms": null
+    }
+  ],
+  "edges": [
+    {
+      "input": "texture",
+      "consumer": "paint",
+      "relation": "samples"
+    },
+    {
+      "input": "paint",
+      "consumer": "left",
+      "relation": "uses"
+    },
+    {
+      "input": "paint",
+      "consumer": "right",
+      "relation": "uses"
+    },
+    {
+      "input": "left",
+      "consumer": "shot",
+      "relation": "contains"
+    },
+    {
+      "input": "right",
+      "consumer": "shot",
+      "relation": "contains"
+    }
+  ],
+  "changes": [
+    {
+      "id": "paint",
+      "expected_revision": 1,
+      "new_revision": 2,
+      "new_digest": "paint-v2"
+    }
+  ]
+}

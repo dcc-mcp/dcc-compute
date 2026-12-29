@@ -135,6 +135,11 @@ pub static OPERATIONS: &[Operation] = &[
         "Audit explicit material bindings or losslessly pack and unpack aligned linear R8 planes as occlusion, roughness, metallic RGB.",
         "material-channels", dcc_compute_texture::material::channels
     ),
+    operation!(
+        "scene", "scene", "impact", "compute_scene_ops__dependency_impact",
+        "Inspect a revisioned asset graph for upstream dependencies, affected consumers and cycles. No scene access or scheduling.",
+        "scene-impact", dcc_compute_scene::impact
+    ),
 ];
 
 pub fn capabilities() -> Value {

@@ -27,7 +27,8 @@ jobs:
       - run: cargo +1.98.1 test -p dcc-compute-cli --no-default-features --features mesh --locked
       - run: cargo +1.98.1 test -p dcc-compute-cli --no-default-features --features particles --locked
       - run: cargo +1.98.1 test -p dcc-compute-cli --no-default-features --features texture --locked
-      - run: cargo +1.98.1 clippy --workspace --locked --all-targets -- -D warnings
+      - run: cargo +1.98.1 test -p dcc-compute-cli --locked --all-features --test mcp_contract
+      - run: cargo +1.98.1 clippy --workspace --locked --all-features --all-targets -- -D warnings
       - run: cargo +1.98.1 clippy -p dcc-compute-cli --no-default-features --locked --all-targets -- -D warnings
       - run: cargo +1.98.1 clippy -p dcc-compute-cli --no-default-features --features mesh --locked --all-targets -- -D warnings
       - run: cargo +1.98.1 clippy -p dcc-compute-cli --no-default-features --features particles --locked --all-targets -- -D warnings

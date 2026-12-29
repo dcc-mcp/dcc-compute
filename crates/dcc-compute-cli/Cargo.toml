@@ -14,12 +14,14 @@ name = "dcc-compute"
 path = "src/main.rs"
 
 [features]
+scene = ["dep:dcc-compute-scene"]
 default = ["mesh", "particles", "texture"]
 mesh = ["dep:dcc-compute-mesh", "dep:serde"]
 particles = ["dep:dcc-compute-particles"]
 texture = ["dep:dcc-compute-texture"]
 
 [dependencies]
+dcc-compute-scene = { path = "../dcc-compute-scene", optional = true }
 dcc-compute-mesh = { path = "../dcc-compute-mesh", optional = true }
 dcc-compute-particles = { path = "../dcc-compute-particles", optional = true }
 dcc-compute-texture = { path = "../dcc-compute-texture", optional = true }

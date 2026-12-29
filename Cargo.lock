@@ -8,6 +8,7 @@ version = "0.0.0"
 dependencies = [
  "dcc-compute-mesh",
  "dcc-compute-particles",
+ "dcc-compute-scene",
  "dcc-compute-texture",
  "serde",
  "serde_json",
@@ -34,6 +35,14 @@ name = "dcc-compute-particles"
 version = "0.0.0"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "dcc-compute-scene"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
