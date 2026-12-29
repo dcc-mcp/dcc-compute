@@ -75,3 +75,37 @@ fn invalid_inputs_and_cubic_refuse() {
     payload["clip"]["tracks"][0]["interpolation"] = serde_json::json!("cubic_spline");
     assert!(serde_json::from_value::<Request>(payload).is_err());
 }
+#[test]
+fn retains_keys_when_between_key_rounding_fails_dense_check() {
+    let mut q = fixture();
+    q.clip.joints.truncate(1);
+    q.clip.joints[0].translation_m = [0., 0., 0.];
+    q.clip.joints[0].rotation_xyzw = [0., 0., 0., 1.];
+    q.clip.duration_s = 3.;
+    q.clip.tracks = vec![Track {
+        id: "t".into(),
+        joint_id: q.clip.joints[0].id.clone(),
+        channel: Channel::TranslationM,
+        interpolation: Interpolation::Linear,
+        keys: (0..=3)
+            .map(|i| Key {
+                id: format!("k{i}"),
+                time_s: i as f64,
+                value: vec![(i * 10_000) as f64, 0., 0.],
+                protected: false,
+            })
+            .collect(),
+    }];
+    q.limits = Limits {
+        scalar: 0.,
+        local_m: 0.,
+        local_deg: 0.,
+        world_m: 0.,
+        world_deg: 0.,
+    };
+    q.subdivisions = 8;
+
+    let report = reduce(q).unwrap();
+    assert!(report.world_m_p95_max[1] <= 1e-12);
+    assert!(report.world_deg_p95_max[1] <= 1e-10);
+}
