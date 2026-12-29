@@ -2,8 +2,10 @@
 
 `dcc-compute-texture` provides host-neutral, deterministic CPU procedural PBR material
 field evaluation and baking. This document covers **Slice 1** (schema version `1`,
-algorithm version `procedural-pbr-v1`). Native DCC/engine material import, reopen/edit/rebake,
-and StageCut recording remain separate host-integration gates.
+algorithm version `procedural-pbr-v1`). For [bounded raw material pixels](material-pixels.md),
+[atlas padding](atlas-pad.md), [tangent checks](tangent-audit.md) and
+[material binding validation](material-channels.md), see the related
+operation contracts. Import, rebake and save remain host actions.
 
 ## Scope
 

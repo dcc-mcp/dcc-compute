@@ -1,45 +1,49 @@
 # Platform-neutral interoperability
 
-The computation kernels live in Rust crates with no DCC host dependency. The
-Rust SDK is the source of truth. The CLI, MCP stdio server, C ABI and language
-examples call that SDK instead of copying an algorithm into each transport.
+Use typed Rust APIs for in-process Rust applications. The CLI, read-only
+MCP child and versioned C ABI dispatch through a single registry. Choose
+the [profile and client](deploy.md) needed on each target.
 
-## Current boundaries
+## ABI 1
 
-See [binary conventions and client examples](../bindings/README.md). The
-operation table backs Rust JSON dispatch, MCP discovery, the CLI and the
-versioned C ABI. Call compiled operations via C++17 or Python ctypes, or run
-the same executable from Node.js. Check `capabilities` before dispatch.
-The older three-field mesh-only C ABI remains available for inspect.
+Use [dcc_compute.h](../crates/dcc-compute-cli/include/dcc_compute.h) with
+the `dcc_compute_cli` shared library. The older `dcc_compute_mesh_c`
+inspection library has a different entry point and owner type. Never mix
+their headers, result slots or free functions.
 
-A Windows x64 release measurement at the introduction of the generic ABI
-used a fresh target directory, installed Rust 1.98.0 and cached sources.
-Mesh alone built in 18.64 seconds including the tool wrapper. Its CLI was
-1,290,752 bytes and the DLL 1,171,968 bytes, excluding debug symbols. Direct
-dependencies were mesh, serde and serde_json. It listed six mesh commands
-and refused particles. The three-domain CLI was 1,572,864 bytes and DLL
-1,454,592 bytes. With the mesh DLL loaded, 200 sequential Python 3.7.9
-ctypes calls on static-crossing.json (including JSON conversion) had
-P50 0.053 ms and P95 0.079 ms after one warm-up. Re-measure for each target
-and workload.
+1. Query `dcc_compute_abi_version()`. Pass version 1 to `dcc_compute_call`.
+2. Supply a readable UTF-8 byte span and a separate zero-initialized
+   `DccComputeBuffer` for each call. Keep input alive until return.
+   The input limit is 16 MiB and the output limit is 64 MiB.
+3. Copy exactly `len` bytes from a populated output, including an operation
+   error. No terminator is promised. Release the original slot through
+   `dcc_compute_free` from that same loaded library. Never release a copied
+   pointer or unload the library before its buffers are freed.
 
-## Plugin direction
+| Status | Meaning |
+| ---: | --- |
+| 0 | Successful dispatch. Check report quality independently. |
+| 1 | Null or invalid required pointer |
+| 2 | ABI version mismatch |
+| 3 | Input or output size outside the transport limit |
+| 4 | JSON or operation refusal. Copy the populated error. |
+| 5 | Internal failure |
 
-Third-party extensions should begin as an out-of-process capability. A plugin
-declares a manifest containing a contract version, operation IDs, input and
-output schema references, executable or MCP entry point, supported platforms,
-resource limits and provenance. The host validates the manifest before
-invocation, passes a bounded request, and treats malformed, unsupported or
-timed-out output as an explicit failure. Plugin code must not gain implicit
-access to a DCC scene or load an untrusted in-process library.
+Discover the registry with `{"command":"capabilities"}`. For ordinary
+calls pass `domain`, `command` and an inline `arguments` object. For
+example, supply the contents of [distance.json](../examples/mesh/distance.json)
+as arguments to `mesh`, `distance`. Check [the client guide](../bindings/README.md)
+for compiled C++17, Python ctypes and Node subprocess usage.
 
-An in-process ABI is a later optimization. It needs a real consumer, a stable
-allocator and release rule, capability negotiation, crash isolation policy and
-Windows/Linux ABI tests before it should be added.
+## Verification
 
-## Compatibility rule
+[Parity tests](../bindings/tests/parity.py) use one checked-in fixture
+per compiled command plus a refusal. All clients compare the same
+envelope including IDs, units, revision, uncertainty and failure data.
+The scene index's measured timings are checked separately. A record
+that changes a supported numerical input requires fresh validation.
 
-Every consumer compatibility test compares the complete structured envelope,
-including `ok`, `error_code`, stable IDs, units, revision and bounded report
-fields. It does not compare formatted log text. Inputs are read-only and carry
-their schema version, source revision and unit convention.
+The [node descriptor](node-ports.md) is exposed by the same registry.
+The [trusted extension example](../examples/extensions/README.md) runs
+in a separately approved process. It requires explicit registration and
+does not add arbitrary native libraries to the ABI.

@@ -52,6 +52,8 @@ jobs:
         run: python bindings/tests/extension_contract.py target/release/dcc-compute${{ runner.os == 'Windows' && '.exe' || '' }}
       - name: Relocate selected clients and link independent C and C++ consumers
         run: python bindings/tests/bundle_contract.py target/release ${{ github.sha }}
+      - name: Verify the cookbook against the full CLI and stdio MCP registry
+        run: python examples/smoke.py target/release/dcc-compute --features mesh particles texture scene motion render media
       - name: Compile and run cross-language interop checks (Linux)
         if: runner.os == 'Linux'
         run: |
