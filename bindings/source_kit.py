@@ -31,8 +31,10 @@ def checkout(dest, parent):
     revision = subprocess.check_output(
         ["git", "rev-parse", "--verify", "HEAD^{commit}"], cwd=str(ROOT)).decode().strip()
     archive = parent / "source.zip"
-    subprocess.run(["git", "archive", "--format=zip", "-o", str(archive), revision,
-                    "--", *SOURCE], cwd=str(ROOT), check=True)
+    # The export must not acquire checkout-specific CRLF conversions.
+    subprocess.run(["git", "-c", "core.autocrlf=false", "-c", "core.eol=lf",
+                    "archive", "--format=zip", "-o", str(archive), revision, "--", *SOURCE],
+                   cwd=str(ROOT), check=True)
     # Do not follow links or collect untracked files from the caller's checkout.
     with ZipFile(archive) as package:
         for item in package.infolist():
@@ -78,7 +80,7 @@ def dependencies(root, parent):
 def write_archive(root, output):
     # Stable ordering, modes and timestamps. The final path must be new.
     with ZipFile(output, "x", compression=ZIP_DEFLATED) as archive:
-        for path in sorted(root.rglob("*")):
+        for path in sorted(root.rglob("*"), key=lambda p: p.relative_to(root).as_posix()):
             if path.is_symlink():
                 raise ValueError("Unexpected link in staged kit")
             if not path.is_file():

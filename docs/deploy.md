@@ -71,7 +71,10 @@ vx cargo run --locked -p dcc-compute-cli --no-default-features --features mesh -
 
 Use [the source builder](../bindings/source_kit.py) to export the
 **committed HEAD** without any worktree edits, user files or compiled
-binaries. The builder requires Git, Python and Cargo on PATH, with the
+binaries. The export overrides local Git line-ending settings for that
+command only. The archive check compares every tracked source with the
+corresponding Git blob. Entry order follows portable relative names.
+The builder requires Git, Python and Cargo on PATH, with the
 locked dependencies already in Cargo's local cache. On a connected build
 machine, fetch the dependencies first if needed.
 
