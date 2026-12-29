@@ -13,6 +13,7 @@ mod edit;
 pub mod follow;
 pub mod reference_projection;
 pub mod remesh;
+pub mod ribbon;
 pub mod rig;
 #[cfg(feature = "rigid")]
 pub mod rigid;
