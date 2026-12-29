@@ -1,0 +1,180 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "revision": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "previous": {
+      "$ref": "#/$defs/layer"
+    },
+    "current": {
+      "$ref": "#/$defs/layer"
+    },
+    "mapping": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "previous_xy": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": -2147483648,
+              "maximum": 2147483647
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "expected_previous_depth_m": {
+            "type": ["number", "null"]
+          },
+          "visibility": {
+            "type": "string",
+            "enum": ["visible", "occluded", "unknown"]
+          }
+        },
+        "required": ["previous_xy", "visibility"],
+        "additionalProperties": false
+      },
+      "minItems": 1,
+      "maxItems": 262144
+    },
+    "threshold": {
+      "type": "number",
+      "minimum": 0
+    },
+    "depth_tolerance_m": {
+      "type": "number",
+      "minimum": 0
+    },
+    "convention": {
+      "const": "current_to_previous_xy_down"
+    },
+    "tile": {
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "minimum": -2147483648,
+        "maximum": 2147483647
+      },
+      "minItems": 4,
+      "maxItems": 4
+    }
+  },
+  "required": ["schema_version", "revision", "previous", "current", "mapping", "threshold", "depth_tolerance_m", "convention"],
+  "additionalProperties": false,
+  "$defs": {
+    "layer": {
+      "type": "object",
+      "properties": {
+        "revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "color": {
+          "type": "object",
+          "properties": {
+            "frame_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "metadata": {
+              "type": "object",
+              "properties": {
+                "view": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "camera_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "projection": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "config_digest": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "display_window": {
+                  "type": "array",
+                  "items": { "type": "integer" },
+                  "minItems": 4,
+                  "maxItems": 4
+                },
+                "data_window": {
+                  "type": "array",
+                  "items": { "type": "integer" },
+                  "minItems": 4,
+                  "maxItems": 4
+                },
+                "exposure_ev": { "type": "number" },
+                "color_space": {
+                  "const": "scene_linear"
+                },
+                "alpha": {
+                  "const": "opaque"
+                },
+                "time_s": { "type": "number" }
+              },
+              "required": ["view", "camera_id", "projection", "config_digest", "display_window", "data_window", "exposure_ev", "color_space", "alpha", "time_s"],
+              "additionalProperties": false
+            },
+            "valid": {
+              "type": "array",
+              "items": { "type": "boolean" },
+              "minItems": 1,
+              "maxItems": 262144
+            },
+            "channels": {
+              "type": "object",
+              "minProperties": 1,
+              "maxProperties": 32,
+              "additionalProperties": {
+                "type": "array",
+                "items": { "type": "number" },
+                "minItems": 1,
+                "maxItems": 262144
+              }
+            }
+          },
+          "required": ["frame_id", "metadata", "valid", "channels"],
+          "additionalProperties": false
+        },
+        "depth_m": {
+          "type": "array",
+          "items": {
+            "type": ["number", "null"]
+          },
+          "minItems": 1,
+          "maxItems": 262144
+        },
+        "object_ids": {
+          "type": "array",
+          "items": {
+            "type": ["integer", "null"],
+            "minimum": 0
+          },
+          "minItems": 1,
+          "maxItems": 262144
+        }
+      },
+      "required": ["revision", "color", "depth_m", "object_ids"],
+      "additionalProperties": false
+    }
+  }
+}

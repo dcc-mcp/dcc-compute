@@ -140,6 +140,14 @@ const CASES: &[Case] = &[
         "render/compare.json",
         "schema_version",
     ),
+    (
+        "render",
+        "render",
+        "reproject",
+        "compute_render_ops__reproject",
+        "render/reproject.json",
+        "schema_version",
+    ),
     // Each new operation must have a fixture independent of the dispatcher.
 ];
 
