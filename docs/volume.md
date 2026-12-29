@@ -76,7 +76,11 @@ A backtrace over one cell per axis or outgoing tracer fraction above one
 requires a smaller time step. The uniform background uses the same sum of
 scaled face fluxes even for empty tiles. The bound is strict in f64, so a
 rounded result just above one is refused in both storage modes.
-No cell or neighbor is dropped on overflow.
+The reported maximum counts background flow only for unvisited cells.
+When each pair of opposite face speeds agrees, the tracer update is a
+convex combination. Round-off at the density and temperature bounds is
+limited to the valid interval in that case. Input and compressive overflow
+checks remain strict. No cell or neighbor is dropped on overflow.
 Use Rust when the inline byte limits are smaller than a valid state.
 
 ## OpenVDB host adapter

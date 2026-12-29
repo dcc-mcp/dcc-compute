@@ -133,6 +133,65 @@ fn empty_grid_and_json_resume_are_exact_over_different_storage() {
     assert_eq!(empty.samples[0].metrics.allocated_cells, 0);
 }
 
+fn uniform_grid(storage: Storage, background: [f64; 3], delta: [f64; 3]) -> Request {
+    let mut q = fixture();
+    q.storage = storage;
+    q.steps = 1;
+    q.project = false;
+    q.state.resolution = [4; 3];
+    q.state.background_m_s = background;
+    q.state.tiles = vec![Tile {
+        origin: [0; 3],
+        cells: (0..64)
+            .map(|index| Voxel {
+                index,
+                density_kg_m3: 1e8,
+                temperature_delta_k: 1e6,
+                velocity_delta_m_s: delta,
+            })
+            .collect(),
+    }];
+    q
+}
+
+#[test]
+fn filled_grid_reports_actual_flux_when_velocity_cancels_the_background() {
+    for storage in [Storage::Dense, Storage::Sparse] {
+        let q = uniform_grid(storage, [1., 0., 0.], [-1., 0., 0.]);
+        let r = simulate(q).unwrap();
+        assert_eq!(r.samples[0].maximum_outgoing_fraction, 0.);
+        assert_eq!(r.samples[0].metrics.kinetic_j, 0.);
+    }
+}
+
+#[test]
+fn uniform_tracers_at_the_limits_are_preserved_but_invalid_inputs_are_refused() {
+    for storage in [Storage::Dense, Storage::Sparse] {
+        for t in [-1e6, 1e6] {
+            let mut q = uniform_grid(storage, [0.6; 3], [0.; 3]);
+            for c in &mut q.state.tiles[0].cells {
+                c.temperature_delta_k = t;
+            }
+            let r = simulate(q.clone()).unwrap();
+            assert_eq!(r.state.tiles, q.state.tiles);
+            let mut bad = q.clone();
+            bad.state.tiles[0].cells[0].density_kg_m3 = 1e8_f64.next_up();
+            assert!(simulate(bad).is_err());
+            q.state.tiles[0].cells[0].temperature_delta_k = t * (1. + f64::EPSILON);
+            assert!(simulate(q).is_err());
+        }
+    }
+}
+
+#[test]
+fn compressive_transport_cannot_hide_a_real_tracer_overflow() {
+    for storage in [Storage::Dense, Storage::Sparse] {
+        let mut q = uniform_grid(storage, [0.; 3], [0.; 3]);
+        q.state.tiles[0].cells[0].velocity_delta_m_s[0] = 0.1;
+        assert!(simulate(q).unwrap_err().contains("voxel value"));
+    }
+}
+
 #[test]
 fn uniform_flux_limit_does_not_depend_on_visiting_empty_tiles() {
     for storage in [Storage::Dense, Storage::Sparse] {
