@@ -245,10 +245,10 @@ pub static OPERATIONS: &[Operation] = &[
     ),
     operation!(
         "mesh", "pcg", "scatter", "compute_pcg_ops__scatter",
-        "Propose editable seeded placements on eligible coplanar triangles with area weights, minimum spacing, exclusions and a bounded attempt count.",
+        "Sample weighted coplanar placements with minimum spacing and a bounded attempt count. Optional disjoint tiles assign ownership after global acceptance.",
         "pcg-scatter", dcc_compute_mesh::scatter::scatter,
         ports::Spec::new("object", "placements", ports::Array, "/unit", "world", None),
-        "pcg/scatter.json"
+        "pcg/tiles.json"
     ),
     operation!(
         "render", "render", "compare", "compute_render_ops__compare",

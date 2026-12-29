@@ -161,6 +161,35 @@
       },
       "minItems": 0,
       "maxItems": 10000
+    },
+    "tiles": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "min": {
+            "type": "array",
+            "items": { "type": "number" },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "max": {
+            "type": "array",
+            "items": { "type": "number" },
+            "minItems": 3,
+            "maxItems": 3
+          }
+        },
+        "required": ["id", "min", "max"],
+        "additionalProperties": false
+      },
+      "minItems": 0,
+      "maxItems": 256
     }
   },
   "required": ["schema_version", "revision", "algorithm", "unit", "object", "seed", "prototype_id", "count", "max_attempts", "spacing_m", "plane_tolerance_m", "up", "max_slope_deg"],

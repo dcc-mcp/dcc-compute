@@ -1,5 +1,6 @@
 //! Weighted area sampling with a deterministic spatial rejection test.
 //! The spatial grid changes only which neighbours are examined.
+pub mod tiles;
 use crate::{
     add, dot, edit, finite, len, mul, sub,
     topology::{id, Topology},
@@ -36,6 +37,8 @@ pub struct Request {
     pub exclusions: Vec<Exclusion>,
     #[serde(default)]
     pub halo: Vec<V>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tiles: Vec<tiles::Tile>,
 }
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct Placement {
@@ -63,6 +66,8 @@ pub struct Report {
     pub shortfall: usize,
     pub stop_reason: &'static str,
     pub placements: Vec<Placement>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ownership: Option<tiles::Ownership>,
 }
 
 struct Random(u64);
@@ -181,6 +186,7 @@ pub fn scatter(q: Request) -> Result<Report, String> {
     {
         return Err("invalid placement contract or budget".into());
     }
+    tiles::validate(&q.tiles)?;
     let mesh = Topology::new(&q.object, q.unit)?;
     let regions = eligible(&q, &mesh)?;
     let scale = q.unit.scale();
@@ -202,6 +208,16 @@ pub fn scatter(q: Request) -> Result<Report, String> {
     }) {
         return Err("invalid exclusion".into());
     }
+    draw(q, &mesh, &regions, |p| grid.insert(p))
+}
+
+fn draw(
+    q: Request,
+    mesh: &Topology,
+    regions: &[Region],
+    mut accept: impl FnMut(V) -> Result<bool, String>,
+) -> Result<Report, String> {
+    let scale = q.unit.scale();
     let mut placements = Vec::with_capacity(q.count);
     let (mut attempts, mut rejected_mask, mut rejected_spacing) = (0, 0, 0);
     let mut rng = Random(u64::from(q.seed));
@@ -228,7 +244,7 @@ pub fn scatter(q: Request) -> Result<Report, String> {
                 rejected_mask += 1;
                 continue;
             }
-            if !grid.insert(p)? {
+            if !accept(p)? {
                 rejected_spacing += 1;
                 continue;
             }
@@ -264,6 +280,10 @@ pub fn scatter(q: Request) -> Result<Report, String> {
         } else {
             "attempt_budget"
         },
+        ownership: tiles::assign(&placements, &q.tiles),
         placements,
     })
 }
+
+#[cfg(test)]
+mod profiles;
