@@ -112,13 +112,13 @@
                 },
                 "display_window": {
                   "type": "array",
-                  "items": { "type": "integer" },
+                  "items": { "type": "integer", "minimum": -2147483648, "maximum": 2147483647 },
                   "minItems": 4,
                   "maxItems": 4
                 },
                 "data_window": {
                   "type": "array",
-                  "items": { "type": "integer" },
+                  "items": { "type": "integer", "minimum": -2147483648, "maximum": 2147483647 },
                   "minItems": 4,
                   "maxItems": 4
                 },
@@ -167,7 +167,8 @@
           "type": "array",
           "items": {
             "type": ["integer", "null"],
-            "minimum": 0
+            "minimum": 0,
+            "maximum": 4294967295
           },
           "minItems": 1,
           "maxItems": 262144
