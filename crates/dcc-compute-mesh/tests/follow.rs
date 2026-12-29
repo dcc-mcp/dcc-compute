@@ -78,3 +78,70 @@ fn invalid_coordinates_stale_revisions_and_duplicate_ids_fail() {
     reject(|q| q.object.vertices[1].position = q.object.vertices[2].position);
     reject(|q| q.object.faces[0].vertices[2] = 3);
 }
+
+fn adjacent_triangles() -> Request {
+    let mut q = fixture();
+    q.object.vertices.push(dcc_compute_mesh::Vertex {
+        id: "D".into(),
+        position: [100., 100., 20.],
+    });
+    let mut adjacent = q.object.faces[0].clone();
+    adjacent.id = "neighbor".into();
+    adjacent.vertices = [2, 3, 0];
+    q.binding.anchors[1].face_id = adjacent.id.clone();
+    q.binding.anchors[1].vertex_ids = ["D", "C", "B"].map(String::from);
+    q.object.faces.push(adjacent);
+    q
+}
+
+#[test]
+fn reversing_either_connected_face_only_invalidates_its_own_anchor() {
+    let q = adjacent_triangles();
+    let reference = follow(q.clone()).unwrap();
+    assert!(reference.complete);
+    for flipped in 0..2 {
+        let mut frame = q.clone();
+        frame.object.faces[flipped].vertices.reverse();
+        let report = follow(frame).unwrap();
+        assert!(!report.complete);
+        assert_eq!(report.attached, 1);
+        let blocked = &report.rows[flipped];
+        assert_eq!(blocked.status, "reversed_winding");
+        assert!(blocked.position_m.is_none() && blocked.normal.is_none());
+        let other = 1 - flipped;
+        assert_eq!(report.rows[other].status, "attached");
+        assert_eq!(
+            report.rows[other].position_m,
+            reference.rows[other].position_m
+        );
+        assert_eq!(report.rows[other].normal, reference.rows[other].normal);
+    }
+}
+
+#[test]
+fn strict_edit_winding_and_nonmanifold_guards_remain_in_force() {
+    use dcc_compute_mesh::remesh;
+    let mut q = adjacent_triangles();
+    let mut edit: remesh::Request =
+        serde_json::from_str(include_str!("../../../examples/mesh/remesh.json")).unwrap();
+    edit.object = q.object.clone();
+    edit.unit = q.unit;
+    edit.revision.clone_from(&q.revision);
+    edit.selected_faces = q.object.faces.iter().map(|f| f.id.clone()).collect();
+    edit.protected_edges.clear();
+    edit.face_materials.clear();
+    remesh::remesh(edit.clone()).unwrap();
+    q.object.faces[1].vertices.reverse();
+    edit.object = q.object.clone();
+    assert_eq!(remesh::remesh(edit).unwrap_err(), "inconsistent winding");
+
+    q.object.vertices.push(dcc_compute_mesh::Vertex {
+        id: "E".into(),
+        position: [50., 50., 50.],
+    });
+    let mut extra = q.object.faces[0].clone();
+    extra.id = "third".into();
+    extra.vertices = [0, 2, 4];
+    q.object.faces.push(extra);
+    assert_eq!(follow(q).unwrap_err(), "nonmanifold edge");
+}
