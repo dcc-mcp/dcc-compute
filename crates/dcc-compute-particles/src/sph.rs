@@ -156,13 +156,12 @@ pub fn cubic_spline_grad_w(r_ij: [f64; 3], h: f64) -> [f64; 3] {
 /// Tait equation of state with non-negative free-surface clamping.
 #[inline]
 pub fn tait_pressure(density: f64, params: &SphParams) -> f64 {
+    signed_pressure(density, params).max(0.)
+}
+
+fn signed_pressure(density: f64, params: &SphParams) -> f64 {
     let ratio = density / params.rest_density_kg_m3;
-    let p = params.eos_stiffness_pa * (ratio.powf(params.eos_gamma) - 1.0);
-    if p > 0.0 {
-        p
-    } else {
-        0.0
-    }
+    params.eos_stiffness_pa * (ratio.powf(params.eos_gamma) - 1.)
 }
 
 /// Density estimation strategy for rest-state boundary handling.
@@ -178,6 +177,9 @@ pub enum DensityEstimationMode {
     /// At rest (`v = 0`) the density remains exactly `rho_0` with zero free-surface truncation
     /// deficit, while converging particles produce genuine compression (`rho > rho_0`, `p > 0`).
     Continuity,
+    /// Experimental two-sided Tait response. Negative pressure can cause
+    /// tensile pairing. Check neighbor spacing as well as density error.
+    ContinuitySignedTait,
 }
 
 /// Per-step diagnostic summary including rest-state boundary density error and conservation stats.
@@ -203,10 +205,54 @@ pub struct SphStepReport {
     pub boundary_particle_count: usize,
     pub boundary_density_rel_error_max: f64,
     pub total_mass_kg: f64,
+    /// Sum of m/rho at density evaluation. This is a volume estimate.
+    pub volume_m3: f64,
+    /// Signed fraction relative to total mass divided by rest density.
+    pub relative_volume_change: f64,
+    /// Minimum pair distance within kernel support, absent for isolated particles.
+    pub closest_neighbor_m: Option<f64>,
+    pub wall_impulse_kg_m_s: [f64; 3],
+    pub wall_energy_loss_j: f64,
+    /// Final minus initial momentum, gravity impulse and wall impulse.
+    pub momentum_residual_kg_m_s: [f64; 3],
     pub total_momentum_kg_m_s: [f64; 3],
     pub kinetic_energy_j: f64,
     pub max_boundary_penetration_m: f64,
     pub all_finite: bool,
+}
+
+impl SphStepReport {
+    fn validate(&self) -> Result<(), String> {
+        let r = self;
+        if r.all_finite
+            && r.density_min_kg_m3 > 0.
+            && r.volume_m3 > 0.
+            && [
+                r.density_min_kg_m3,
+                r.density_max_kg_m3,
+                r.density_mean_kg_m3,
+                r.density_rel_error_mean,
+                r.density_rel_error_max,
+                r.boundary_density_rel_error_max,
+                r.total_mass_kg,
+                r.volume_m3,
+                r.relative_volume_change,
+                r.wall_energy_loss_j,
+                r.kinetic_energy_j,
+                r.max_boundary_penetration_m,
+            ]
+            .into_iter()
+            .chain(r.total_momentum_kg_m_s)
+            .chain(r.closest_neighbor_m)
+            .chain(r.wall_impulse_kg_m_s)
+            .chain(r.momentum_residual_kg_m_s)
+            .all(f64::is_finite)
+        {
+            Ok(())
+        } else {
+            Err("nonfinite or nonpositive SPH state".into())
+        }
+    }
 }
 
 /// Owned host-neutral WCSPH simulation state.
@@ -293,21 +339,36 @@ impl SphState {
         bounds: Option<DomainBounds>,
         mode: NeighborStorageMode,
     ) -> Result<SphStepReport, String> {
-        self.evaluate_internal(params, bounds, mode, false)
+        let (next, report) = self.evaluate_internal(params, bounds, mode, false)?;
+        *self = next;
+        Ok(report)
     }
 
     fn evaluate_internal(
-        &mut self,
+        &self,
         params: &SphParams,
         bounds: Option<DomainBounds>,
         mode: NeighborStorageMode,
         advance_continuity_density: bool,
-    ) -> Result<SphStepReport, String> {
+    ) -> Result<(Self, SphStepReport), String> {
         params.validate()?;
         if let Some(b) = bounds {
             b.validate()?;
         }
         let n = self.particles.len();
+        if n == 0
+            || [
+                self.velocities_m_s.len(),
+                self.densities_kg_m3.len(),
+                self.pressures_pa.len(),
+                self.accelerations_m_s2.len(),
+                self.is_boundary_layer.len(),
+            ]
+            .iter()
+            .any(|&length| length != n)
+        {
+            return Err("inconsistent SPH state array lengths".into());
+        }
         let h = params.smoothing_length_m;
         let support = params.support_radius_m();
         let m = params.particle_mass_kg;
@@ -367,7 +428,7 @@ impl SphState {
                     }
                     rho_sum
                 }
-                DensityEstimationMode::Continuity => {
+                DensityEstimationMode::Continuity | DensityEstimationMode::ContinuitySignedTait => {
                     let current_rho = self.densities_kg_m3[i];
                     if !current_rho.is_finite() || current_rho <= 0.0 {
                         return Err("continuity density became non-positive or non-finite".into());
@@ -396,19 +457,27 @@ impl SphState {
                     }
                 }
             };
+            let pressure = if self.density_mode == DensityEstimationMode::ContinuitySignedTait {
+                signed_pressure(rho, params)
+            } else {
+                tait_pressure(rho, params)
+            };
+            if !pressure.is_finite() || !rho.is_finite() || rho <= 0. {
+                return Err("invalid SPH density or pressure".into());
+            }
             next_densities.push(rho);
-            next_pressures.push(tait_pressure(rho, params));
+            next_pressures.push(pressure);
         }
-        self.densities_kg_m3 = next_densities;
-        self.pressures_pa = next_pressures;
+        let mut acceleration = Vec::with_capacity(n);
+        let mut closest_squared = f64::INFINITY;
 
         // Pass 2: symmetric pressure + Monaghan artificial viscosity + gravity
         let eps_r2 = 0.01 * h * h;
         for i in 0..n {
             let p_i = self.particles[i].position_m;
             let v_i = self.velocities_m_s[i];
-            let rho_i = self.densities_kg_m3[i];
-            let pr_i = self.pressures_pa[i];
+            let rho_i = next_densities[i];
+            let pr_i = next_pressures[i];
             let p_over_rho2_i = pr_i / (rho_i * rho_i);
 
             let row: &[u32] = match csr {
@@ -424,8 +493,8 @@ impl SphState {
                 let j = resolve_row(nid)?;
                 let p_j = self.particles[j].position_m;
                 let v_j = self.velocities_m_s[j];
-                let rho_j = self.densities_kg_m3[j];
-                let pr_j = self.pressures_pa[j];
+                let rho_j = next_densities[j];
+                let pr_j = next_pressures[j];
 
                 let r_ij = [p_i[0] - p_j[0], p_i[1] - p_j[1], p_i[2] - p_j[2]];
                 let grad_w = cubic_spline_grad_w(r_ij, h);
@@ -433,8 +502,9 @@ impl SphState {
 
                 let v_ij = [v_i[0] - v_j[0], v_i[1] - v_j[1], v_i[2] - v_j[2]];
                 let vr = v_ij[0] * r_ij[0] + v_ij[1] * r_ij[1] + v_ij[2] * r_ij[2];
+                let r2 = r_ij[0] * r_ij[0] + r_ij[1] * r_ij[1] + r_ij[2] * r_ij[2];
+                closest_squared = closest_squared.min(r2);
                 let visc_term = if vr < 0.0 && params.viscosity_alpha > 0.0 {
-                    let r2 = r_ij[0] * r_ij[0] + r_ij[1] * r_ij[1] + r_ij[2] * r_ij[2];
                     let mu = h * vr / (r2 + eps_r2);
                     let rho_avg = 0.5 * (rho_i + rho_j);
                     (-params.viscosity_alpha * params.speed_of_sound_m_s * mu) / rho_avg
@@ -447,10 +517,20 @@ impl SphState {
                 acc[1] += factor * grad_w[1];
                 acc[2] += factor * grad_w[2];
             }
-            self.accelerations_m_s2[i] = acc;
+            acceleration.push(acc);
         }
 
-        let report = self.build_report(
+        let next = Self {
+            particles: self.particles.clone(),
+            velocities_m_s: self.velocities_m_s.clone(),
+            densities_kg_m3: next_densities,
+            pressures_pa: next_pressures,
+            accelerations_m_s2: acceleration,
+            is_boundary_layer: self.is_boundary_layer.clone(),
+            density_mode: self.density_mode,
+            step_index: self.step_index,
+        };
+        let mut report = next.build_report(
             params,
             bounds,
             mode,
@@ -459,7 +539,9 @@ impl SphState {
             index.index_capacity_bytes(),
             csr.as_ref().map_or(0, |c| c.capacity_bytes()),
         );
-        Ok(report)
+        report.closest_neighbor_m = (directed_neighbors > 0).then(|| closest_squared.sqrt());
+        report.validate()?;
+        Ok((next, report))
     }
 
     /// Advance the simulation by one fixed symplectic Euler timestep.
@@ -469,58 +551,59 @@ impl SphState {
         bounds: Option<DomainBounds>,
         mode: NeighborStorageMode,
     ) -> Result<SphStepReport, String> {
-        let _eval_report = self.evaluate_internal(params, bounds, mode, true)?;
+        let next_index = self
+            .step_index
+            .checked_add(1)
+            .ok_or("SPH step counter exhausted")?;
+        let (mut next, mut report) = self.evaluate_internal(params, bounds, mode, true)?;
+        let initial = report.total_momentum_kg_m_s;
         let dt = params.dt_s;
-        let restitution = params.wall_restitution;
-        let mut max_penetration = 0.0f64;
-
-        for i in 0..self.particles.len() {
-            let acc = self.accelerations_m_s2[i];
-            let v = &mut self.velocities_m_s[i];
-            let pos = &mut self.particles[i].position_m;
+        let mass = params.particle_mass_kg;
+        let mut momentum = [0.; 3];
+        let mut energy = 0.;
+        let mut penetration = 0_f64;
+        for ((particle, v), acc) in next
+            .particles
+            .iter_mut()
+            .zip(&mut next.velocities_m_s)
+            .zip(&next.accelerations_m_s2)
+        {
             for axis in 0..3 {
                 v[axis] += acc[axis] * dt;
-                pos[axis] += v[axis] * dt;
-            }
-            if let Some(b) = bounds {
-                for axis in 0..3 {
-                    if pos[axis] < b.min_m[axis] {
-                        max_penetration = max_penetration.max(b.min_m[axis] - pos[axis]);
-                        pos[axis] = b.min_m[axis];
-                        if v[axis] < 0.0 {
-                            v[axis] = -v[axis] * restitution;
-                        }
-                    } else if pos[axis] > b.max_m[axis] {
-                        max_penetration = max_penetration.max(pos[axis] - b.max_m[axis]);
-                        pos[axis] = b.max_m[axis];
-                        if v[axis] > 0.0 {
-                            v[axis] = -v[axis] * restitution;
-                        }
+                let pos = &mut particle.position_m[axis];
+                *pos += v[axis] * dt;
+                if !pos.is_finite() || !v[axis].is_finite() {
+                    return Err("nonfinite integrated SPH state".into());
+                }
+                if let Some(b) = bounds {
+                    let corrected = pos.clamp(b.min_m[axis], b.max_m[axis]);
+                    let excess = *pos - corrected;
+                    penetration = penetration.max(excess.abs());
+                    *pos = corrected;
+                    if (excess < 0. && v[axis] < 0.) || (excess > 0. && v[axis] > 0.) {
+                        let before = v[axis];
+                        v[axis] = -before * params.wall_restitution;
+                        report.wall_impulse_kg_m_s[axis] += mass * (v[axis] - before);
+                        report.wall_energy_loss_j +=
+                            0.5 * mass * (before * before - v[axis] * v[axis]);
                     }
                 }
+                momentum[axis] += mass * v[axis];
             }
+            energy += 0.5 * mass * (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
         }
-        self.step_index += 1;
-
-        let mut report = _eval_report;
-        report.step_index = self.step_index;
-        report.max_boundary_penetration_m = max_penetration;
-        let mut momentum = [0.0f64; 3];
-        let mut ke = 0.0f64;
-        let mut all_finite = true;
-        for (p, v) in self.particles.iter().zip(self.velocities_m_s.iter()) {
-            if p.position_m.iter().any(|x| !x.is_finite()) || v.iter().any(|x| !x.is_finite()) {
-                all_finite = false;
-            }
-            let v2 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
-            ke += 0.5 * params.particle_mass_kg * v2;
-            for axis in 0..3 {
-                momentum[axis] += params.particle_mass_kg * v[axis];
-            }
-        }
+        next.step_index = next_index;
+        report.step_index = next_index;
+        report.max_boundary_penetration_m = penetration;
         report.total_momentum_kg_m_s = momentum;
-        report.kinetic_energy_j = ke;
-        report.all_finite = report.all_finite && all_finite;
+        report.kinetic_energy_j = energy;
+        for i in 0..3 {
+            let gravity = report.total_mass_kg * params.gravity_m_s2[i] * dt;
+            report.momentum_residual_kg_m_s[i] =
+                momentum[i] - initial[i] - gravity - report.wall_impulse_kg_m_s[i];
+        }
+        report.validate()?;
+        *self = next;
         Ok(report)
     }
 
@@ -540,6 +623,7 @@ impl SphState {
         let mut rho_min = f64::INFINITY;
         let mut rho_max = f64::NEG_INFINITY;
         let mut rho_sum = 0.0;
+        let mut volume_m3 = 0.;
         let mut rel_err_sum = 0.0;
         let mut rel_err_max = 0.0f64;
         let mut boundary_count = 0usize;
@@ -566,6 +650,7 @@ impl SphState {
             rho_min = rho_min.min(rho);
             rho_max = rho_max.max(rho);
             rho_sum += rho;
+            volume_m3 += params.particle_mass_kg / rho;
             let rel_err = (rho - rho0).abs() / rho0;
             rel_err_sum += rel_err;
             rel_err_max = rel_err_max.max(rel_err);
@@ -606,6 +691,12 @@ impl SphState {
             boundary_particle_count: boundary_count,
             boundary_density_rel_error_max: boundary_err_max,
             total_mass_kg: params.particle_mass_kg * n as f64,
+            volume_m3,
+            relative_volume_change: volume_m3 / (params.particle_mass_kg * n as f64 / rho0) - 1.,
+            closest_neighbor_m: None,
+            wall_impulse_kg_m_s: [0.; 3],
+            wall_energy_loss_j: 0.,
+            momentum_residual_kg_m_s: [0.; 3],
             total_momentum_kg_m_s: momentum,
             kinetic_energy_j: ke,
             max_boundary_penetration_m: max_penetration,

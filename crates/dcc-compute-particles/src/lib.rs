@@ -1,5 +1,5 @@
-//! Deterministic exact-radius reference index for fixed-position, host-neutral particles.
-//! Positions/radius are metres, f64; original IDs are preserved. This is not an SPH solver.
+//! Deterministic exact-radius indexing and a bounded WCSPH reference solver.
+//! Positions and radii use f64 metres. Original particle IDs are preserved.
 pub mod checkpoint;
 pub mod dynamics;
 pub mod sph;

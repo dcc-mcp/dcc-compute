@@ -1,5 +1,5 @@
 //! Synthetic WCSPH end-to-end step benchmark (never DCC host timing).
-//! Usage: sph_bench stream|csr <1000|10000> [steps] [baseline|continuity]
+//! Usage: sph_bench stream|csr <1000|10000|100000|1000000> [steps] [baseline|continuity|continuity_signed_tait]
 use dcc_compute_particles::{
     sph::{DensityEstimationMode, DomainBounds, NeighborStorageMode, SphParams, SphState},
     Particle,
@@ -67,14 +67,14 @@ fn percentile(sorted: &[f64], p: f64) -> f64 {
     if sorted.is_empty() {
         return 0.0;
     }
-    let idx = ((sorted.len() - 1) as f64 * p).round() as usize;
+    let idx = ((sorted.len() as f64 * p).ceil() as usize).saturating_sub(1);
     sorted[idx.min(sorted.len() - 1)]
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = env::args().collect();
     if args.len() < 3 || !matches!(args[1].as_str(), "stream" | "csr") {
-        return Err("usage: sph_bench stream|csr <1000|10000> [steps]".into());
+        return Err("usage: sph_bench stream|csr <1000|10000|100000|1000000> [steps]".into());
     }
     let mode = match args[1].as_str() {
         "stream" => NeighborStorageMode::Stream,
@@ -83,19 +83,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let n: usize = args[2].parse()?;
     let steps: usize = args.get(3).map_or(Ok(10), |s| s.parse())?;
-    if steps < 1 {
-        return Err("steps must be >= 1".into());
+    if !(1..=10_000).contains(&steps) {
+        return Err("steps must be between 1 and 10000".into());
     }
     let density_mode_str = args.get(4).map(String::as_str).unwrap_or("baseline");
     let density_mode = match density_mode_str {
         "baseline" => DensityEstimationMode::Baseline,
         "continuity" => DensityEstimationMode::Continuity,
-        _ => return Err("supported density modes: baseline, continuity".into()),
+        "continuity_signed_tait" => DensityEstimationMode::ContinuitySignedTait,
+        _ => {
+            return Err(
+                "supported density modes: baseline, continuity, continuity_signed_tait".into(),
+            )
+        }
     };
     let shape = match n {
         1000 => [10, 10, 10],
         10000 => [20, 20, 25],
-        _ => return Err("supported sizes: 1000, 10000".into()),
+        100_000 => [40, 50, 50],
+        1_000_000 => [100, 100, 100],
+        _ => return Err("supported sizes: 1000, 10000, 100000, 1000000".into()),
     };
     let spacing = 0.05;
     let mut particles = Vec::with_capacity(n);
@@ -127,11 +134,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         gravity_m_s2: [0.0, -9.81, 0.0],
         dt_s: 0.001,
         wall_restitution: 0.2,
-        max_directed_pairs: 2_000_000,
+        max_directed_pairs: (64 * n as u32).max(2_000_000),
     };
     let bounds = DomainBounds {
         min_m: [0.0, 0.0, 0.0],
-        max_m: [2.0, 2.0, 2.0],
+        max_m: shape.map(|side| (side as f64 * spacing).max(2.0)),
     };
 
     let mut state = SphState::new(particles, velocities, &params)?.with_density_mode(density_mode);
@@ -150,10 +157,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let r = last.unwrap();
 
     println!(
-        "mode,density_mode,n,steps,step_p50_ms,step_p95_ms,occupied_cells,directed_neighbors,index_capacity_bytes,csr_capacity_bytes,density_rel_err_mean,density_rel_err_max,boundary_density_rel_err_max,max_penetration_m,all_finite,peak_private_bytes,peak_rss_bytes,mem_available"
+        "mode,density_mode,n,steps,step_p50_ms,step_p95_ms,occupied_cells,directed_neighbors,index_capacity_bytes,csr_capacity_bytes,density_rel_err_mean,density_rel_err_max,boundary_density_rel_err_max,max_penetration_m,all_finite,peak_private_bytes,peak_rss_bytes,mem_available,volume_m3,relative_volume_change,wall_energy_loss_j,max_momentum_residual"
     );
     println!(
-        "{},{},{},{},{:.3},{:.3},{},{},{},{},{:.6},{:.6},{:.6},{:.6},{},{},{},{}",
+        "{},{},{},{},{:.3},{:.3},{},{},{},{},{:.6},{:.6},{:.6},{:.6},{},{},{},{},{:.9},{:.9},{:.9},{:.12}",
         args[1],
         density_mode_str,
         r.active_particles,
@@ -171,7 +178,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         r.all_finite,
         mem.peak_private,
         mem.peak_rss,
-        mem.available
+        mem.available,
+        r.volume_m3,
+        r.relative_volume_change,
+        r.wall_energy_loss_j,
+        r.momentum_residual_kg_m_s.iter().map(|x|x.abs()).fold(0_f64,f64::max),
     );
     Ok(())
 }

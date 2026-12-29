@@ -1,5 +1,9 @@
 # particles dynamics
 
+See [the volume and pressure study](particle-balance.md) for the optional
+`continuity_signed_tait` mode, wall impulse, spacing, volume drift and
+measured stream versus CSR costs through one million particles.
+
 Use `steps=0` to inspect without advancing. For 1–128 steps the caller
 receives a diagnostic sample per step and an editable final state. Use the
 returned checkpoint and revision as the next `source` with `kind=resume`.

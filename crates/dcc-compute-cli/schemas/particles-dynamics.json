@@ -79,7 +79,7 @@
             },
             "density_mode": {
               "type": "string",
-              "enum": ["baseline", "continuity"]
+              "enum": ["baseline", "continuity", "continuity_signed_tait"]
             },
             "bounds": {
               "type": "object",

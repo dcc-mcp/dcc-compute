@@ -126,6 +126,7 @@ impl SphCheckpoint {
         let mode_tag = match self.density_mode {
             DensityEstimationMode::Baseline => "baseline",
             DensityEstimationMode::Continuity => "continuity",
+            DensityEstimationMode::ContinuitySignedTait => "continuity_signed_tait",
         };
         let _ = writeln!(out, "units={}", self.units);
         let _ = writeln!(out, "time_s={}", fmt_f64(self.time_s));
@@ -214,6 +215,7 @@ impl SphCheckpoint {
         let density_mode = match next_prefixed(&mut lines, "density_mode=")?.as_str() {
             "baseline" => DensityEstimationMode::Baseline,
             "continuity" => DensityEstimationMode::Continuity,
+            "continuity_signed_tait" => DensityEstimationMode::ContinuitySignedTait,
             other => return Err(format!("unknown density_mode: {other}")),
         };
         let params_raw = next_prefixed(&mut lines, "params=")?;
