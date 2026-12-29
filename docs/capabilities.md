@@ -42,7 +42,7 @@ built independently.
 | --- | --- | --- |
 | [#8](https://github.com/dcc-mcp/dcc-compute/issues/8) | [`media denoise-plan`](../examples/media/denoise-plan.json) | [Typed CPU job and provider checks](denoise-provider.md). Execution needs an explicitly installed compatible provider. |
 | [#34](https://github.com/dcc-mcp/dcc-compute/issues/34) | [`mesh scene-bounds`](../examples/mesh/scene-bounds.json) | [Occurrence refit and membership changes](scene-bounds.md). Bounds produce conservative candidates. Pixel visibility needs separate evidence. |
-| [#35](https://github.com/dcc-mcp/dcc-compute/issues/35) | [`pcg scatter`](../examples/pcg/scatter.json) | [Seeded planar triangle placement](scatter.md) with spacing, exclusions and shortfall. The host authors instances. |
+| [#35](https://github.com/dcc-mcp/dcc-compute/issues/35) | [`pcg scatter`](../examples/pcg/scatter.json), [disjoint tiles](../examples/pcg/tiles.json) | [Seeded planar triangle placement](scatter.md) with spacing, exclusions, global ownership and shortfall. The host authors instances. |
 | [#36](https://github.com/dcc-mcp/dcc-compute/issues/36) | [`scene impact`](../examples/scene/impact.json) | [Revisioned graph impact](scene-impact.md) distinguishes shared dependencies, cycles and missing data. A refresh order is advisory. |
 | [#37](https://github.com/dcc-mcp/dcc-compute/issues/37) | [`texture atlas-pad`](../examples/texture/atlas-pad.json) | [Per-tile ownership and dilation](atlas-pad.md). Protected and ambiguous texels remain untouched. |
 | [#38](https://github.com/dcc-mcp/dcc-compute/issues/38) | [`texture tangent-audit`](../examples/texture/tangent-audit.json) | [Supplied corner frames and linear samples](tangent-audit.md). Incompatible conventions require explicit handling. |

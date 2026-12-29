@@ -129,7 +129,7 @@ const CASES: &[Case] = &[
         "pcg",
         "scatter",
         "compute_pcg_ops__scatter",
-        "pcg/scatter.json",
+        "pcg/tiles.json",
         "schema_version",
     ),
     (
