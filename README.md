@@ -50,6 +50,8 @@ Optional `soft-body` adds [tetrahedral elastic response and mapped skin](docs/so
 
 Optional `rigid` adds [rigid sphere contacts and breakable bonds](docs/rigid.md).
 
+Optional `volume` adds [tiled gas transport and pressure projection](docs/volume.md).
+
 ## Development
 
 ```sh

@@ -30,6 +30,7 @@ the host adapter.
 | [#69](https://github.com/dcc-mcp/dcc-compute/issues/69) | [`cloth membrane`](../examples/cloth/membrane.json) | [Anisotropic membrane, flat hinges and attachments](cloth.md). Collision is limited to one translating plane. |
 | [#70](https://github.com/dcc-mcp/dcc-compute/issues/70) | [`soft-body deform`](../examples/soft-body/deform.json) | [Corotated tetrahedra](soft-body.md), load and recovery, signed volume and mapped skin. Inverted elements are refused. |
 | [#71](https://github.com/dcc-mcp/dcc-compute/issues/71) | [`rigid step`](../examples/rigid/step.json) | [Sphere impulses and precut links](rigid.md) with stable break records. No general convex collision or dynamic crack propagation. |
+| [#72](https://github.com/dcc-mcp/dcc-compute/issues/72) | [`volume step`](../examples/volume/step.json) | [Periodic scalar and vector transport](volume.md) with optional pressure projection. No combustion or coupled liquid surface. |
 
 Baseline [`mesh inspect`](../examples/mesh/static-crossing.json),
 [topology checks](../examples/mesh/topology-broadphase.json),

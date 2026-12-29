@@ -196,6 +196,14 @@ const CASES: &[Case] = &[
         "rigid/step.json",
         "schema_version",
     ),
+    (
+        "volume",
+        "volume",
+        "step",
+        "compute_volume_ops__step",
+        "volume/step.json",
+        "schema_version",
+    ),
     // Each new operation must have a fixture independent of the dispatcher.
 ];
 
@@ -204,6 +212,7 @@ fn enabled(feature: &str) -> bool {
         "cloth" => cfg!(feature = "cloth"),
         "soft-body" => cfg!(feature = "soft-body"),
         "rigid" => cfg!(feature = "rigid"),
+        "volume" => cfg!(feature = "volume"),
         "scene" => cfg!(feature = "scene"),
         "motion" => cfg!(feature = "motion"),
         "render" => cfg!(feature = "render"),

@@ -306,6 +306,13 @@ pub static OPERATIONS: &[Operation] = &[
         ports::Spec::new("state", "state", ports::Object, "meters", "world", Some("seconds")),
         "rigid/step.json"
     ),
+    operation!(
+        "volume", "volume", "step", "compute_volume_ops__step",
+        "Advect periodic SI density, excess temperature and face velocities in dense or sparse storage. Report full-domain pressure projection and conservation diagnostics.",
+        "volume-step", dcc_compute_volume::simulate,
+        ports::Spec::new("state", "state", ports::Object, "meters", "world", Some("seconds")),
+        "volume/step.json"
+    ),
 ];
 
 pub fn capabilities() -> Value {
