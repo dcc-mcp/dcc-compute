@@ -1,4 +1,5 @@
 //! Strict convex-shell skeleton validation and two explicit weighting baselines.
+pub mod verify;
 use crate::{
     dot, edit, finite, len, mul, point_seg, sub,
     topology::{id, Topology},

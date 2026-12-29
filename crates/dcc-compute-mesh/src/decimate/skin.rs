@@ -1,24 +1,16 @@
 //! A bounded set of authored rigid joint transforms for linear blend skinning.
 use super::attributes::{digest, Step};
 use crate::{
-    add, cross, dot, edit, len, mul, sub,
+    dot, edit, len,
+    skinning::{blend, rigid, round_trip},
+    sub,
     topology::{id, Topology},
     Object, Tri, V,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Row-major affine transform. Translation is in metres.
-pub type Transform = [[f64; 4]; 3];
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Joint {
-    pub id: String,
-    pub parent: Option<String>,
-    pub bind: Transform,
-    pub inverse_bind: Transform,
-}
+pub use crate::skinning::{Joint, Transform};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -57,36 +49,20 @@ struct Posed {
 
 pub(super) struct Reference(Vec<Posed>);
 
-fn transform(m: &Transform, p: V) -> V {
-    m.map(|[x, y, z, w]| dot([x, y, z], p) + w)
-}
-
-fn rigid(m: &Transform) -> bool {
-    let [x, y, z] = m.map(|[a, b, c, _]| [a, b, c]);
-    m.iter().flatten().all(|v| v.is_finite() && v.abs() <= 1e6)
-        && [x, y, z].iter().all(|&a| (len(a) - 1.).abs() <= 1e-8)
-        && dot(x, y).abs() <= 1e-8
-        && len(sub(cross(x, y), z)) <= 1e-8
-}
-
 fn inverse(j: &Joint) -> bool {
-    rigid(&j.bind)
-        && rigid(&j.inverse_bind)
-        && [[0.; 3], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]]
-            .iter()
-            .all(|&p| len(sub(transform(&j.inverse_bind, transform(&j.bind, p)), p)) <= 1e-8)
+    rigid(&j.bind, 1e-8)
+        && rigid(&j.inverse_bind, 1e-8)
+        && round_trip(&j.bind, &j.inverse_bind) <= 1e-8
 }
 
 impl Skin {
     fn deform(&self, pose: &Pose, vertex: &str, point: V) -> V {
-        let mut result = [0.; 3];
-        for (i, &weight) in self.weights[vertex].iter().enumerate() {
-            if weight > 0. {
-                let local = transform(&self.joints[i].inverse_bind, point);
-                result = add(result, mul(transform(&pose.joint_world[i], local), weight));
-            }
-        }
-        result
+        blend(
+            &self.joints,
+            &pose.joint_world,
+            point,
+            self.weights[vertex].iter().copied().enumerate(),
+        )
     }
 
     fn triangles(&self, pose: &Pose, object: &Object, topology: &Topology) -> Vec<Tri> {
@@ -165,7 +141,7 @@ impl Skin {
                 || !pose.time_s.is_finite()
                 || pose.time_s < 0.
                 || pose.joint_world.len() != self.joints.len()
-                || !pose.joint_world.iter().all(rigid)
+                || !pose.joint_world.iter().all(|m| rigid(m, 1e-8))
             {
                 return Err("invalid source pose or clip reference".into());
             }

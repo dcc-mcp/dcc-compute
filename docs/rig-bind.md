@@ -26,6 +26,8 @@ in a synthetic box, winding and ancestry checks, and anchored rest poses.
 The input is bounded to 2,048 vertices, 4,096 triangles, 128 joints,
 64 iterations and two million vertex-joint updates.
 
+To check an existing bind against a native pose, use [rig verify-skin](skin-readback.md).
+
 ## Run the fixture
 
 ```sh

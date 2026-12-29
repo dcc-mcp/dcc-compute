@@ -17,6 +17,7 @@ pub mod rig;
 pub mod rigid;
 pub mod scatter;
 pub mod scene;
+pub mod skinning;
 #[cfg(feature = "soft-body")]
 pub mod soft_body;
 pub mod spatial;
