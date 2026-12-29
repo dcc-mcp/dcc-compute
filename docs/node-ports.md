@@ -106,4 +106,39 @@ points and 1,320 triangles. The selected set grew from 34 to 492 points
 as radius increased from 0.55 to 2.37 m. Both requests matched the CLI
 and MCP. After reopening, a readback checked every ID and displacement
 at 1.82 m, at 0.275 m and after restoring the first height, with a
-2 µm tolerance. This covers the explicit Blender adapter only.
+2 µm tolerance. This run covers the explicit Blender adapter.
+
+## Move one installed node between hosts
+
+The [Blender control](../examples/blender/distance_readback.py) and
+[Maya control](../examples/maya/distance_cluster.py) both load the Python
+client, library and folded-strip input from a verified, extracted SDK
+directory. Use a trusted SDK built for this OS and architecture with the
+Python client and the mesh feature. The comparison script and adapters
+are in the source checkout. All outputs go to new directories.
+
+```sh
+blender --background --factory-startup --disable-autoexec --python-exit-code 1 --python examples/blender/distance_readback.py -- SDK_DIRECTORY NEW_BLENDER_DIRECTORY
+mayapy -B examples/maya/distance_cluster.py SDK_DIRECTORY NEW_MAYA_DIRECTORY
+python examples/interop/fold_control.py NEW_BLENDER_DIRECTORY NEW_MAYA_DIRECTORY
+```
+
+Run Maya using the standalone Python supplied with a licensed installation.
+The tests used a separate temporary Maya preferences directory. The example
+uses Maya API points in centimetres. The adapter converts them to metres
+for the shared distance node, checks the revision and stable IDs, and
+writes cluster weights to a separate output. The cluster handle remains
+editable. Its initial X translation is only a display offset. In Blender,
+the adapter authors the existing Geometry Nodes group on a duplicate.
+Neither host requires the other to run.
+
+Both examples save and reopen the initial 1.2 m radius and edited 2.4 m
+radius. They set the displacement to −0.30 m, −0.05 m and then −0.30 m
+again. Each host checks weights and displacements against the
+[known edge paths](../examples/interop/fold_control.py) and refuses a
+stale input. In a Windows x64 test with Blender 5.2.3 and Maya 2026 the
+number of nonzero weights increased from 3 to 6. The maximum displacement
+difference was below 1.2e-8 m across 72 ID-matched observations. The
+1 cm spatial gap from `a0` to `e0` is a 4.01 m edge path. That rear tip
+stayed unchanged at both radii. Mesh-only and full packages were checked
+separately. These are explicit evaluations, with no live host callback.
