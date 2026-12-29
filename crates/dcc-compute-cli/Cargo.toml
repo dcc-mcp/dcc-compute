@@ -14,6 +14,7 @@ name = "dcc-compute"
 path = "src/main.rs"
 
 [features]
+media = ["dep:dcc-compute-media"]
 render = ["dep:dcc-compute-render"]
 motion = ["dep:dcc-compute-motion"]
 scene = ["dep:dcc-compute-scene"]
@@ -23,6 +24,7 @@ particles = ["dep:dcc-compute-particles"]
 texture = ["dep:dcc-compute-texture"]
 
 [dependencies]
+dcc-compute-media = { path = "../dcc-compute-media", optional = true }
 dcc-compute-render = { path = "../dcc-compute-render", optional = true }
 dcc-compute-motion = { path = "../dcc-compute-motion", optional = true }
 dcc-compute-scene = { path = "../dcc-compute-scene", optional = true }

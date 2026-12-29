@@ -200,6 +200,11 @@ pub static OPERATIONS: &[Operation] = &[
         "Validate explicit integer current-to-previous correspondences and measure temporal residuals only on matched color samples.",
         "render-reproject", dcc_compute_render::temporal::reproject
     ),
+    operation!(
+        "media", "media", "denoise-plan", "compute_media_ops__plan_render_denoise",
+        "Build a read-only schema-1 job for an installed CPU Blender denoise provider. No file access, process launch or capability assumption.",
+        "media-denoise-plan", dcc_compute_media::plan
+    ),
 ];
 
 pub fn capabilities() -> Value {

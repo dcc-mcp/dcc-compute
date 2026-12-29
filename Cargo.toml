@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/dcc-compute-mesh", "crates/dcc-compute-mesh-c", "crates/dcc-compute-cli", "crates/dcc-compute-particles", "crates/dcc-compute-texture", "crates/dcc-compute-scene", "crates/dcc-compute-motion", "crates/dcc-compute-render"]
+members = ["crates/dcc-compute-mesh", "crates/dcc-compute-mesh-c", "crates/dcc-compute-cli", "crates/dcc-compute-particles", "crates/dcc-compute-texture", "crates/dcc-compute-scene", "crates/dcc-compute-motion", "crates/dcc-compute-render", "crates/dcc-compute-media"]
 
 [workspace.package]
 version = "0.0.0"
