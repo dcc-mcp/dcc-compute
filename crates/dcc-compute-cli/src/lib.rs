@@ -140,6 +140,11 @@ pub static OPERATIONS: &[Operation] = &[
         "Inspect a revisioned asset graph for upstream dependencies, affected consumers and cycles. No scene access or scheduling.",
         "scene-impact", dcc_compute_scene::impact
     ),
+    operation!(
+        "mesh", "mesh", "xpbd-step", "compute_mesh_ops__xpbd_step",
+        "Step a bounded distance and plane XPBD snapshot. Return new states, energy and residuals without scene mutation.",
+        "mesh-xpbd-step", dcc_compute_mesh::xpbd::evaluate_step
+    ),
 ];
 
 pub fn capabilities() -> Value {

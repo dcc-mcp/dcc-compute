@@ -52,6 +52,14 @@ const CASES: &[Case] = &[
         "scene/impact.json",
         "schema_version",
     ),
+    (
+        "mesh",
+        "mesh",
+        "xpbd-step",
+        "compute_mesh_ops__xpbd_step",
+        "mesh/xpbd-step.json",
+        "schema_version",
+    ),
     // Each new operation must have a fixture independent of the dispatcher.
 ];
 

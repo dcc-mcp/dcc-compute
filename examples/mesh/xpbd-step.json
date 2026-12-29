@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "revision": "pendulum-1",
+  "start_s": 0,
+  "gravity_m_s2": [0, -9.81, 0],
+  "config": {
+    "unit": "meters",
+    "dt_s": 0.016666666666666666,
+    "max_substeps": 2,
+    "max_iterations": 16,
+    "max_constraint_evals": 256,
+    "max_penetration_m": 0.000001,
+    "max_kinetic_energy_j": 100
+  },
+  "particles": [
+    {
+      "id": "pin",
+      "position": [0, 1, 0],
+      "velocity": [0, 0, 0],
+      "inverse_mass": 0
+    },
+    {
+      "id": "bob",
+      "position": [0.8, 0.4, 0],
+      "velocity": [0, 0, 0],
+      "inverse_mass": 1
+    }
+  ],
+  "constraints": [
+    {
+      "kind": "distance",
+      "a": "pin",
+      "b": "bob",
+      "rest_length_m": 1,
+      "compliance": 0
+    },
+    {
+      "kind": "plane_non_penetration",
+      "particle": "bob",
+      "plane_point": [0, -0.05, 0],
+      "plane_normal": [0, 1, 0],
+      "margin_m": 0.05,
+      "compliance": 0
+    }
+  ]
+}
