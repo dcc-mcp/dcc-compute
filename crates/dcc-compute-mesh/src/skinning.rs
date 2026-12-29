@@ -1,6 +1,7 @@
 //! Common linear blend skinning math for evaluation and simplification.
 use crate::{add, cross, dot, len, mul, sub, V};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// Row-major affine transform. Translation uses the same unit as the point.
 pub type Transform = [[f64; 4]; 3];
@@ -48,4 +49,46 @@ pub(crate) fn blend(
         }
     }
     result
+}
+
+const WEIGHT_EPSILON: f64 = 1e-6;
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Influence {
+    pub joint_id: String,
+    pub weight: f64,
+}
+
+pub(crate) fn weights(
+    row: &[Influence],
+    indices: &BTreeMap<String, usize>,
+    max_error: &mut f64,
+) -> Result<Vec<(usize, f64)>, String> {
+    if !(1..=8).contains(&row.len()) {
+        return Err("expected one to eight influences".into());
+    }
+    let mut result = Vec::with_capacity(row.len());
+    for inf in row {
+        if !(0.0..=1.).contains(&inf.weight) {
+            return Err("invalid influence weight".into());
+        }
+        let index = *indices
+            .get(inf.joint_id.as_str())
+            .ok_or("unknown influence ID")?;
+        result.push((index, inf.weight));
+    }
+    result.sort_unstable_by_key(|p| p.0);
+    if result.windows(2).any(|p| p[0].0 == p[1].0) {
+        return Err("duplicate joint in weight row".into());
+    }
+    let sum = result.iter().map(|p| p.1).sum::<f64>();
+    *max_error = max_error.max((sum - 1.).abs());
+    if *max_error > WEIGHT_EPSILON {
+        return Err("weight sum outside tolerance".into());
+    }
+    for (_, value) in &mut result {
+        *value /= sum;
+    }
+    Ok(result)
 }

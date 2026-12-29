@@ -125,6 +125,13 @@ pub static OPERATIONS: &[Operation] = &[
         "mesh/correspondence.json"
     ),
     operation!(
+        "mesh", "mesh", "transfer", "compute_mesh_ops__transfer_channels",
+        "Propose named UV, linear base color and skin weights on unique surface matches. Locks, ties, absent channels and influence overflows yield no proposal.",
+        "mesh-transfer", dcc_compute_mesh::transfer::transfer,
+        ports::Spec::new("faces", "rows", ports::Array, "/unit", "shared", None),
+        "mesh/transfer.json"
+    ),
+    operation!(
         "particles", "particles", "neighbors", "compute_particle_ops__inspect_neighbors",
         "Read-only exact-radius particle neighbors in world metres for explicit original IDs, bounded output. Fixed positions; not a fluid solver.",
         "particle-neighbors", dcc_compute_particles::inspect_neighbors,

@@ -1,0 +1,279 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "revision",
+    "unit",
+    "tolerance_m",
+    "channels",
+    "faces",
+    "queries",
+    "protected_query_ids"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "revision": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "unit": {
+      "type": "string",
+      "enum": [
+        "meters",
+        "centimeters",
+        "millimeters"
+      ]
+    },
+    "tolerance_m": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "channels": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "uv_set_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "base_color_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "skin": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "skeleton_id",
+            "joint_ids",
+            "max_influences"
+          ],
+          "properties": {
+            "skeleton_id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "joint_ids": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 256,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              }
+            },
+            "max_influences": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 8
+            }
+          }
+        }
+      },
+      "minProperties": 1
+    },
+    "faces": {
+      "type": "array",
+      "minItems": 0,
+      "maxItems": 65536,
+      "items": {
+        "$ref": "#/$defs/mapped_face"
+      }
+    },
+    "queries": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16384,
+      "items": {
+        "$ref": "#/$defs/query"
+      }
+    },
+    "protected_query_ids": {
+      "type": "array",
+      "minItems": 0,
+      "maxItems": 16384,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      }
+    }
+  },
+  "$defs": {
+    "vec3": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "identity": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "face": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "object_id",
+        "face_id",
+        "vertices"
+      ],
+      "properties": {
+        "object_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "face_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "component_id": {
+          "$ref": "#/$defs/identity"
+        },
+        "material_id": {
+          "$ref": "#/$defs/identity"
+        },
+        "chart_id": {
+          "$ref": "#/$defs/identity"
+        },
+        "vertices": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "$ref": "#/$defs/vec3"
+          }
+        },
+        "normal": {
+          "$ref": "#/$defs/vec3"
+        },
+        "corner_uvs": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {
+              "type": "number"
+            }
+          }
+        }
+      }
+    },
+    "query": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "position"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "position": {
+          "$ref": "#/$defs/vec3"
+        },
+        "object_id": {
+          "$ref": "#/$defs/identity"
+        },
+        "component_id": {
+          "$ref": "#/$defs/identity"
+        },
+        "material_id": {
+          "$ref": "#/$defs/identity"
+        },
+        "chart_id": {
+          "$ref": "#/$defs/identity"
+        },
+        "max_distance_m": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "mapped_face": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source"
+      ],
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/face"
+        },
+        "linear_base_color": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "array",
+            "minItems": 3,
+            "maxItems": 3,
+            "items": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            }
+          }
+        },
+        "influences": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 8,
+            "items": {
+              "$ref": "#/$defs/influence"
+            }
+          }
+        }
+      }
+    },
+    "influence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "joint_id",
+        "weight"
+      ],
+      "properties": {
+        "joint_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "weight": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      }
+    }
+  }
+}

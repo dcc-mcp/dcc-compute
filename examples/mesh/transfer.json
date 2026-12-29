@@ -1,0 +1,122 @@
+{
+  "schema_version": 1,
+  "revision": "painted-shell-v1",
+  "unit": "meters",
+  "tolerance_m": 0.000001,
+  "channels": {
+    "uv_set_id": "uv0",
+    "base_color_id": "paint-linear",
+    "skin": {
+      "skeleton_id": "hinge-v1",
+      "joint_ids": [
+        "hip",
+        "tip"
+      ],
+      "max_influences": 2
+    }
+  },
+  "faces": [
+    {
+      "source": {
+        "object_id": "panel",
+        "face_id": "left",
+        "component_id": "body",
+        "material_id": "paint",
+        "chart_id": "uv-left",
+        "corner_uvs": [
+          [0, 0],
+          [0.5, 0],
+          [0, 1]
+        ],
+        "vertices": [
+          [0, 0, 0],
+          [1, 0, 0],
+          [0, 1, 0]
+        ]
+      },
+      "linear_base_color": [
+        [0, 0, 0],
+        [1, 1, 1],
+        [1, 0, 0]
+      ],
+      "influences": [
+        [
+          {
+            "joint_id": "hip",
+            "weight": 1
+          }
+        ],
+        [
+          {
+            "joint_id": "tip",
+            "weight": 1
+          }
+        ],
+        [
+          {
+            "joint_id": "hip",
+            "weight": 1
+          }
+        ]
+      ]
+    },
+    {
+      "source": {
+        "object_id": "panel",
+        "face_id": "right",
+        "component_id": "trim",
+        "material_id": "metal",
+        "chart_id": "uv-right",
+        "corner_uvs": [
+          [1, 0],
+          [1, 1],
+          [0.5, 1]
+        ],
+        "vertices": [
+          [1, 0, 0],
+          [1, 1, 0],
+          [0, 1, 0]
+        ]
+      }
+    }
+  ],
+  "queries": [
+    {
+      "id": "mid",
+      "position": [0.5, 0, 0.02],
+      "component_id": "body",
+      "max_distance_m": 0.03
+    },
+    {
+      "id": "red",
+      "position": [0, 1, 0],
+      "chart_id": "uv-left"
+    },
+    {
+      "id": "body-center",
+      "position": [0.25, 0.25, 0.02],
+      "component_id": "body"
+    },
+    {
+      "id": "seam",
+      "position": [0.5, 0.5, 0.01],
+      "max_distance_m": 0.1
+    },
+    {
+      "id": "outside",
+      "position": [2, 2, 0],
+      "max_distance_m": 0.05
+    },
+    {
+      "id": "manual",
+      "position": [0.3, 0.3, 0]
+    },
+    {
+      "id": "missing",
+      "position": [0.8, 0.8, 0]
+    }
+  ],
+  "protected_query_ids": [
+    "manual"
+  ]
+}

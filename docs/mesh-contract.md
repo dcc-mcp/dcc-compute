@@ -155,6 +155,9 @@ For other linear fields the Rust helper `interpolate` takes values in source
 corner order. Do not apply it blindly to encoded color, normalized normals,
 joint palettes or locked weights. No scene data is written.
 
+Use [mesh transfer](attribute-transfer.md) to request complete UV, linear
+color and weight proposals with explicit locks and an influence budget.
+
 The SDK accepts at most one million faces, 100,000 queries, eight million BVH
 node visits and 100,000 total returned tie IDs per batch. CLI/ABI/MCP byte
 limits apply separately. Coordinates are bounded to magnitude 1e30.
