@@ -1,0 +1,1 @@
+{"type":"object","required":["preset"],"properties":{"preset":{"type":"string","minLength":1}}}

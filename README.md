@@ -45,17 +45,15 @@ not a network server. Only compiled capabilities are advertised. There is no
 standalone `--help` or `--version` command at this revision; invoking without a
 valid operation returns the JSON usage error (see the cookbook).
 
-| Cargo CLI feature profile | MCP tools | Library-only capabilities |
-| --- | ---: | --- |
-| Default (`mesh`, `particles`) | 5 | Mesh AABB/mesh-contact/XPBD; particle index, WCSPH, checkpoints |
-| `--no-default-features --features mesh` | 4 | Mesh AABB/mesh-contact/XPBD |
-| `--no-default-features --features particles` | 1 | Particle index, WCSPH, checkpoints |
-| `--no-default-features` | 0 | None in this CLI artifact |
+Run `dcc-compute capabilities` to list the operations and request schemas
+compiled into the current binary. Use `-` for JSON on stdin. The
+[shared client guide](bindings/README.md) covers Rust, C, C++17, Python
+and Node.js. CLI and MCP use the same handlers. The material preset helper
+is available via CLI/ABI only. A no-default-features build exposes no kernels.
 
-See [mesh contract](docs/mesh-contract.md), [particle contract](docs/particle-contract.md)
-and [integration architecture](docs/integration-architecture.md). Native host
-registration, stable C/DLL ABI, packaged Python/Node/C++ bindings, plugins and
-graph/node execution remain proposed work in [#2](https://github.com/dcc-mcp/dcc-compute/issues/2).
+See [mesh](docs/mesh-contract.md), [particles](docs/particle-contract.md),
+[texture](docs/texture-contract.md) and [integration](docs/integration-architecture.md).
+Native node integration and distribution remain tracked in [#2](https://github.com/dcc-mcp/dcc-compute/issues/2).
 The existing Core mesh-ops [#3161](https://github.com/dcc-mcp/dcc-mcp-core/issues/3161)
 remains a separate host-integration gate.
 
