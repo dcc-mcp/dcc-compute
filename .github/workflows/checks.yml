@@ -57,6 +57,10 @@ jobs:
           python bindings/tests/guest_contract.py
           target/release/dcc-compute${{ runner.os == 'Windows' && '.exe' || '' }}
           target/guest/release/card-review${{ runner.os == 'Windows' && '.exe' || '' }}
+      - name: Verify the offline Rust source kit after relocation
+        env:
+          RUSTUP_TOOLCHAIN: 1.98.1
+        run: python bindings/tests/source_contract.py
       - name: Relocate selected clients and link independent C and C++ consumers
         run: python bindings/tests/bundle_contract.py target/release ${{ github.sha }}
       - name: Verify the cookbook against the full CLI and stdio MCP registry

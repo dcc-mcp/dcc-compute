@@ -2,6 +2,9 @@
 
 See [local deployment](../docs/deploy.md) for a relocatable CMake package,
 independent Python and Node.js folders, profile checks and a typed Rust example.
+Use [the offline source kit](../docs/deploy.md#offline-rust-source-kit) for
+builds without registry access. [Python, Node and native extensions](../examples/extensions/README.md)
+run through an explicit, pinned package contract.
 
 Use [node ports](../docs/node-ports.md) to discover input types, required
 features, output projections and examples from the installed backend.
