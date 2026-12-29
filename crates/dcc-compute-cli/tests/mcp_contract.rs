@@ -108,6 +108,14 @@ const CASES: &[Case] = &[
         "rig/bind.json",
         "schema_version",
     ),
+    (
+        "mesh",
+        "hair",
+        "strand",
+        "compute_hair_ops__step_rooted_strand",
+        "hair/strand.json",
+        "schema_version",
+    ),
     // Each new operation must have a fixture independent of the dispatcher.
 ];
 

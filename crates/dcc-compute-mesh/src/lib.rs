@@ -11,6 +11,7 @@ pub mod remesh;
 pub mod rig;
 pub mod scene;
 pub mod spatial;
+pub mod strand;
 mod topology;
 pub mod xpbd;
 use serde::{Deserialize, Serialize};

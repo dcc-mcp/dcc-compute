@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "revision": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "start_s": { "type": "number" },
+    "dt_s": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "particles": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "position": {
+            "type": "array",
+            "items": { "type": "number" },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "velocity": {
+            "type": "array",
+            "items": { "type": "number" },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "inverse_mass": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "required": ["id", "position", "velocity", "inverse_mass"],
+        "additionalProperties": false
+      },
+      "minItems": 3,
+      "maxItems": 256
+    },
+    "root_positions_m": {
+      "type": "array",
+      "items": {
+        "type": "array",
+        "items": { "type": "number" },
+        "minItems": 3,
+        "maxItems": 3
+      },
+      "minItems": 1,
+      "maxItems": 512
+    },
+    "gravity_m_s2": {
+      "type": "array",
+      "items": { "type": "number" },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "iterations": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 128
+    },
+    "floor_y_m": { "type": "number" },
+    "thickness_m": {
+      "type": "number",
+      "minimum": 0
+    },
+    "tolerance_m": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "stretch_compliance": {
+      "type": "number",
+      "minimum": 0
+    },
+    "bend_compliance": {
+      "type": ["number", "null"],
+      "minimum": 0
+    },
+    "max_energy_j": {
+      "type": "number",
+      "minimum": 0
+    }
+  },
+  "required": ["schema_version", "revision", "start_s", "dt_s", "particles", "root_positions_m", "gravity_m_s2", "iterations", "floor_y_m", "thickness_m", "tolerance_m", "stretch_compliance", "max_energy_j"],
+  "additionalProperties": false
+}

@@ -175,6 +175,11 @@ pub static OPERATIONS: &[Operation] = &[
         "Check a supplied skeleton against a closed convex mesh, return distance and anchored diffusion weights only for strictly interior bones.",
         "rig-bind", dcc_compute_mesh::rig::bind
     ),
+    operation!(
+        "mesh", "hair", "strand", "compute_hair_ops__step_rooted_strand",
+        "Sample a rooted planar strand with XPBD stretch and optional bend chords against a Y floor. No twist or arbitrary contact.",
+        "hair-strand", dcc_compute_mesh::strand::simulate
+    ),
 ];
 
 pub fn capabilities() -> Value {
