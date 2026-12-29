@@ -52,7 +52,7 @@ pub struct BakeRequest {
     pub width: u32,
     pub height: u32,
     /// Optional square tile size for partitioned evaluation (0 or None = full-frame scan).
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tile_size: Option<u32>,
     /// When true and `tile_size` is set, evaluate tiles in reverse order to verify equivalence.
     #[serde(default)]

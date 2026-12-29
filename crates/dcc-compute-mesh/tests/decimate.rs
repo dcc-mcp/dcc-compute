@@ -134,3 +134,20 @@ fn material_edges_and_disconnected_islands_remain_separate() {
         assert_eq!(src.starts_with("copy-"), dst.starts_with("copy-"))
     }
 }
+
+#[test]
+fn serialized_request_contains_only_the_selected_target() {
+    let mut q = fixture();
+    let count = serde_json::to_value(&q).unwrap();
+    assert_eq!(count["target_faces"], q.target_faces.unwrap());
+    assert!(count.get("target_ratio").is_none());
+
+    q.target_faces = None;
+    q.target_ratio = Some(0.5);
+    let ratio = serde_json::to_value(&q).unwrap();
+    assert!(ratio.get("target_faces").is_none());
+    assert_eq!(ratio["target_ratio"], 0.5);
+    let decoded: Request = serde_json::from_value(ratio).unwrap();
+    assert_eq!(decoded.target_faces, None);
+    assert_eq!(decoded.target_ratio, Some(0.5));
+}
