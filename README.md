@@ -48,6 +48,8 @@ Optional `cloth` exposes [orthotropic membrane mechanics](docs/cloth.md) without
 
 Optional `soft-body` adds [tetrahedral elastic response and mapped skin](docs/soft-body.md).
 
+Optional `rigid` adds [rigid sphere contacts and breakable bonds](docs/rigid.md).
+
 ## Development
 
 ```sh

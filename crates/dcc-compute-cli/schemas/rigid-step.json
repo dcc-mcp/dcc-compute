@@ -1,0 +1,292 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "revision": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "state": {
+      "$ref": "#/$defs/state"
+    },
+    "gravity_m_s2": {
+      "type": "array",
+      "items": { "type": "number" },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "floor_y_m": {
+      "anyOf": [
+        {
+          "type": "number",
+          "minimum": -100000,
+          "maximum": 100000
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "dt_s": {
+      "type": "number",
+      "minimum": 1e-9,
+      "maximum": 0.1
+    },
+    "steps": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 256
+    },
+    "iterations": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 128
+    },
+    "restitution": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "restitution_threshold_m_s": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100000
+    },
+    "friction": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 10
+    },
+    "max_kinetic_j": {
+      "type": "number",
+      "minimum": 1e-12,
+      "maximum": 1000000000000
+    },
+    "max_penetration_m": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "max_joint_error_m": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "forces_n": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": { "type": "number" },
+        "minItems": 3,
+        "maxItems": 3
+      },
+      "maxProperties": 128
+    },
+    "torques_nm": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": { "type": "number" },
+        "minItems": 3,
+        "maxItems": 3
+      },
+      "maxProperties": 128
+    }
+  },
+  "required": ["schema_version", "revision", "state", "gravity_m_s2", "dt_s", "steps", "iterations", "restitution", "restitution_threshold_m_s", "friction", "max_kinetic_j", "max_penetration_m", "max_joint_error_m"],
+  "additionalProperties": false,
+  "$defs": {
+    "state": {
+      "type": "object",
+      "properties": {
+        "revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "time_s": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100000000
+        },
+        "step_index": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "pieces": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/piece"
+          },
+          "minItems": 1,
+          "maxItems": 128
+        },
+        "bonds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/bond"
+          },
+          "minItems": 0,
+          "maxItems": 512
+        },
+        "joints": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/joint"
+          },
+          "minItems": 0,
+          "maxItems": 128
+        }
+      },
+      "required": ["revision", "time_s", "step_index", "pieces"],
+      "additionalProperties": false
+    },
+    "piece": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "material_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "face_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "minItems": 1,
+          "maxItems": 65536
+        },
+        "mass_kg": {
+          "type": "number",
+          "minimum": 1e-8,
+          "maximum": 100000000
+        },
+        "inertia_kg_m2": {
+          "type": "number",
+          "minimum": 1e-12,
+          "maximum": 1000000000000
+        },
+        "radius_m": {
+          "type": "number",
+          "minimum": 0.00001,
+          "maximum": 10000
+        },
+        "center_m": {
+          "type": "array",
+          "items": { "type": "number" },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "velocity_m_s": {
+          "type": "array",
+          "items": { "type": "number" },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "angular_velocity_rad_s": {
+          "type": "array",
+          "items": { "type": "number" },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "rotation_xyzw": {
+          "type": "array",
+          "items": { "type": "number" },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "pinned": { "type": "boolean" }
+      },
+      "required": ["id", "material_id", "face_ids", "mass_kg", "inertia_kg_m2", "radius_m", "center_m", "velocity_m_s", "angular_velocity_rad_s", "rotation_xyzw", "pinned"],
+      "additionalProperties": false
+    },
+    "bond": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "a": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "b": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "rest_m": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "stiffness_n_m": {
+          "type": "number",
+          "minimum": 1e-10,
+          "maximum": 1000000000
+        },
+        "fracture_j": {
+          "type": "number",
+          "minimum": 1e-12,
+          "maximum": 1000000000000
+        },
+        "broken_at_step": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": ["id", "a", "b", "rest_m", "stiffness_n_m", "fracture_j"],
+      "additionalProperties": false
+    },
+    "joint": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "a": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "b": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "distance_m": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100000
+        }
+      },
+      "required": ["id", "a", "b", "distance_m"],
+      "additionalProperties": false
+    }
+  }
+}

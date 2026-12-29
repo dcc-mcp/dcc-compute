@@ -13,6 +13,8 @@ mod edit;
 pub mod reference_projection;
 pub mod remesh;
 pub mod rig;
+#[cfg(feature = "rigid")]
+pub mod rigid;
 pub mod scatter;
 pub mod scene;
 #[cfg(feature = "soft-body")]

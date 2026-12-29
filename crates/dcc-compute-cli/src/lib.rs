@@ -299,6 +299,13 @@ pub static OPERATIONS: &[Operation] = &[
         ports::Spec::new("state", "state", ports::Object, "meters", "world", Some("seconds")),
         "soft-body/deform.json"
     ),
+    operation!(
+        "rigid", "rigid", "step", "compute_rigid_ops__step",
+        "Advance spherical rigid pieces with swept impact times, frictional impulses, distance joints and explicit tensile bond loss. No general fracture propagation.",
+        "rigid-step", dcc_compute_mesh::rigid::simulate,
+        ports::Spec::new("state", "state", ports::Object, "meters", "world", Some("seconds")),
+        "rigid/step.json"
+    ),
 ];
 
 pub fn capabilities() -> Value {
