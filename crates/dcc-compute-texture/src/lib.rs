@@ -4,6 +4,7 @@ pub mod atlas;
 pub mod bake;
 pub mod digest;
 pub mod field;
+pub mod material;
 pub mod recipe;
 pub mod tangent;
 

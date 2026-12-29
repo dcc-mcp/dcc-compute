@@ -1,0 +1,267 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "revision": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "material_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "operation": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "const": "audit"
+            },
+            "uv_sets": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "minItems": 0,
+              "maxItems": 4096
+            },
+            "samplers": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "minItems": 0,
+              "maxItems": 4096
+            },
+            "textures": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "uri": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2048
+                  },
+                  "size": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "minItems": 2,
+                    "maxItems": 2
+                  },
+                  "digest": {
+                    "type": "string",
+                    "pattern": "^[0-9A-Fa-f]{64}$"
+                  },
+                  "color_space": {
+                    "type": "string",
+                    "enum": ["linear", "srgb"]
+                  },
+                  "alpha": {
+                    "type": "string",
+                    "enum": ["none", "straight", "premultiplied"]
+                  }
+                },
+                "required": ["id", "uri", "size", "digest", "color_space", "alpha"],
+                "additionalProperties": false
+              },
+              "minItems": 0,
+              "maxItems": 4096
+            },
+            "slots": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "role": {
+                    "type": "string",
+                    "enum": ["base_color", "emissive", "normal", "occlusion", "roughness", "metallic", "coat", "transmission", "subsurface"]
+                  },
+                  "texture_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "expected_digest": {
+                    "type": "string",
+                    "pattern": "^[0-9A-Fa-f]{64}$"
+                  },
+                  "uv_set": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "sampler": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "channel": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "factor": {
+                    "type": "array",
+                    "items": { "type": "number" },
+                    "minItems": 0
+                  }
+                },
+                "required": ["id", "role", "texture_id", "expected_digest", "uv_set", "sampler", "channel", "factor"],
+                "additionalProperties": false
+              },
+              "minItems": 0,
+              "maxItems": 4096
+            },
+            "alpha_mode": {
+              "type": "string",
+              "enum": ["mask", "opaque", "blend"]
+            },
+            "alpha_cutoff": {
+              "type": ["number", "null"]
+            }
+          },
+          "required": ["mode", "uv_sets", "samplers", "textures", "slots", "alpha_mode"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "const": "pack"
+            },
+            "occlusion": {
+              "$ref": "#/$defs/plane"
+            },
+            "roughness": {
+              "$ref": "#/$defs/plane"
+            },
+            "metallic": {
+              "$ref": "#/$defs/plane"
+            }
+          },
+          "required": ["mode", "occlusion", "roughness", "metallic"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "const": "unpack"
+            },
+            "packed": {
+              "type": "object",
+              "properties": {
+                "texture_ids": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "minItems": 3,
+                  "maxItems": 3
+                },
+                "size": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                "rgb": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 255
+                  },
+                  "minItems": 3,
+                  "maxItems": 786432
+                },
+                "plane_digests": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[0-9A-Fa-f]{64}$"
+                  },
+                  "minItems": 3,
+                  "maxItems": 3
+                },
+                "digest": {
+                  "type": "string",
+                  "pattern": "^[0-9A-Fa-f]{64}$"
+                }
+              },
+              "required": ["texture_ids", "size", "rgb", "plane_digests", "digest"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["mode", "packed"],
+          "additionalProperties": false
+        }
+      ]
+    }
+  },
+  "required": ["schema_version", "revision", "material_id", "operation"],
+  "additionalProperties": false,
+  "$defs": {
+    "plane": {
+      "type": "object",
+      "properties": {
+        "texture_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "size": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "bytes": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 255
+          },
+          "minItems": 1,
+          "maxItems": 262144
+        }
+      },
+      "required": ["texture_id", "size", "bytes"],
+      "additionalProperties": false
+    }
+  }
+}

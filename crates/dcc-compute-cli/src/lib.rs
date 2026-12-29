@@ -130,6 +130,11 @@ pub static OPERATIONS: &[Operation] = &[
         "Rasterize one UV tile, return ownership and ambiguity, and extend raw RGBA8 into uncontested gutters by exact pixel distance.",
         "texture-atlas-pad", dcc_compute_texture::atlas::pad
     ),
+    operation!(
+        "texture", "material", "channels", "compute_material_ops__channels",
+        "Audit explicit material bindings or losslessly pack and unpack aligned linear R8 planes as occlusion, roughness, metallic RGB.",
+        "material-channels", dcc_compute_texture::material::channels
+    ),
 ];
 
 pub fn capabilities() -> Value {
