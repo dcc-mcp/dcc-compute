@@ -3,7 +3,7 @@ use crate::{
     add,
     continuum::{self, Evaluation, Motion, Report, State, Vertex},
     cross, dot, len, mul, sub,
-    topology::{id, Topology},
+    topology::{id, is_degenerate_triangle, Topology},
     Face as MeshFace, Object, Unit, V,
 };
 use serde::{Deserialize, Serialize};
@@ -118,10 +118,11 @@ impl Triangle<'_> {
     }
 
     fn measure(&self, points: &[Vertex], grad: &mut [V]) -> Result<Strain, String> {
-        let (a, b) = self.edges(points);
-        if len(cross(a, b)) <= 1e-12 * dot(a, a).max(dot(b, b)).max(1e-16) {
+        let [p0, p1, p2] = self.indices.map(|i| points[i].position_m);
+        if is_degenerate_triangle(p0, p1, p2) {
             return Err("collapsed cloth triangle".into());
         }
+        let (a, b) = (sub(p1, p0), sub(p2, p0));
         let column = |w: V| add(mul(a, w[1]), mul(b, w[2]));
         let u = column(self.warp);
         let v = column(self.weft);

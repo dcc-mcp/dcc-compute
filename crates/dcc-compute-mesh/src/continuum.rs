@@ -60,8 +60,11 @@ impl Plane {
     fn at(&self, t: f64) -> V {
         add(self.point_m, mul(self.velocity_m_s, t))
     }
+    fn unit_normal(&self) -> V {
+        mul(self.normal, 1.0 / len(self.normal))
+    }
     fn gap(&self, p: V, t: f64) -> f64 {
-        dot(sub(p, self.at(t)), self.normal) - self.thickness_m
+        dot(sub(p, self.at(t)), self.unit_normal()) - self.thickness_m
     }
 }
 
