@@ -84,6 +84,14 @@ const CASES: &[Case] = &[
         "mesh/distance.json",
         "schema_version",
     ),
+    (
+        "mesh",
+        "mesh",
+        "decimate",
+        "compute_mesh_ops__decimate",
+        "mesh/decimate.json",
+        "schema_version",
+    ),
     // Each new operation must have a fixture independent of the dispatcher.
 ];
 

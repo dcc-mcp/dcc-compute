@@ -3,7 +3,9 @@
 pub mod contact;
 pub mod correspondence;
 pub mod curve_sweep;
+pub mod decimate;
 pub mod distance;
+mod edit;
 pub mod reference_projection;
 pub mod scene;
 pub mod spatial;
