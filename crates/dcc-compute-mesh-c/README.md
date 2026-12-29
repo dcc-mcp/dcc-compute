@@ -45,7 +45,7 @@ The input and output JSON schemas match `crates/dcc-compute-cli/schemas/mesh-ins
 - Ordinary `f64` reference predicates with explicit `tolerance_m` (> 0, finite), `unit` (`meters`, `centimeters`, `millimeters`), and caller-supplied `revision` and stable IDs.
 - No enclosed-volume containment, no physical penetration depth, and no geometry repair. `uncertain` is not clean.
 
-## Build and run the C/C++ consumer
+## Build and run C/C++ consumers
 
 ```sh
 cargo build -p dcc-compute-mesh-c --release --locked
@@ -68,3 +68,8 @@ The consumer program verifies:
 - Positive inspection (`triangle_crossing` present, JSON envelope printed to stdout for CLI/MCP parity comparison)
 - Repeated deterministic calls and idempotent paired frees
 - Negative cases: ABI version mismatch, null pointers, empty input, oversized input, malformed JSON, invalid UTF-8, and unsupported `schema_version` (also see `examples/malformed-schema.json`).
+
+The repository also includes a Python `ctypes` consumer and a Node.js CLI JSON
+bridge under `examples/interop`. The Python example uses this C ABI directly.
+The Node.js example intentionally uses the existing CLI boundary until a real
+consumer justifies a separately distributed N-API package.
