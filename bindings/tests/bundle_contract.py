@@ -14,9 +14,9 @@ import bundle
 def check(command, cwd, request=None):
     data = None if request is None else json.dumps(request).encode()
     child = subprocess.run(command, cwd=str(cwd), input=data, stdout=subprocess.PIPE,
-                           stderr=subprocess.STDOUT, timeout=180)
+                           stderr=subprocess.PIPE, timeout=180)
     if child.returncode:
-        raise RuntimeError(child.stdout.decode(errors="replace"))
+        raise RuntimeError((child.stdout + child.stderr).decode(errors="replace"))
     return child.stdout
 
 
@@ -36,8 +36,14 @@ def native(cmake, package, work, manifest):
     for target in ("example_c", "example_cpp"):
         name = target + (".exe" if sys.platform == "win32" else "")
         exe = build / "bin" / "Release" / target / name
-        result = json.loads(check([str(exe)], work, {"command": "capabilities"}))
-        assert result["report"] == manifest
+        for _ in range(3):
+            raw = check([str(exe)], work, {"command": "capabilities"})
+            try:
+                result = json.loads(raw)
+            except ValueError as exc:
+                raise AssertionError("{} returned incomplete JSON ({} bytes)".format(
+                    target, len(raw))) from exc
+            assert result["ok"] is True and result["report"] == manifest
         if target == "example_cpp":
             payload = json.loads((package / "examples/mesh/distance.json").read_bytes())
             request = dict(domain="mesh", command="distance", arguments=payload)
