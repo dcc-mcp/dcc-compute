@@ -1,6 +1,7 @@
 //! Deterministic exact-radius reference index for fixed-position, host-neutral particles.
 //! Positions/radius are metres, f64; original IDs are preserved. This is not an SPH solver.
 pub mod checkpoint;
+pub mod dynamics;
 pub mod sph;
 
 use serde::{Deserialize, Serialize};

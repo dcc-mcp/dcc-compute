@@ -60,6 +60,14 @@ const CASES: &[Case] = &[
         "mesh/xpbd-step.json",
         "schema_version",
     ),
+    (
+        "particles",
+        "particles",
+        "dynamics",
+        "compute_particle_ops__dynamics",
+        "particles/dynamics.json",
+        "schema_version",
+    ),
     // Each new operation must have a fixture independent of the dispatcher.
 ];
 

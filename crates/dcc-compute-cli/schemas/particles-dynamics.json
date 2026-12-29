@@ -1,0 +1,177 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "revision": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "source": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "initial"
+            },
+            "time_s": {
+              "type": "number",
+              "minimum": 0
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "smoothing_length_m": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "rest_density_kg_m3": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "particle_mass_kg": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "eos_stiffness_pa": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "eos_gamma": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "speed_of_sound_m_s": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "viscosity_alpha": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "gravity_m_s2": {
+                  "type": "array",
+                  "items": { "type": "number" },
+                  "minItems": 3,
+                  "maxItems": 3
+                },
+                "dt_s": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "wall_restitution": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "max_directed_pairs": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": ["smoothing_length_m", "rest_density_kg_m3", "particle_mass_kg", "eos_stiffness_pa", "eos_gamma", "speed_of_sound_m_s", "viscosity_alpha", "gravity_m_s2", "dt_s", "wall_restitution", "max_directed_pairs"],
+              "additionalProperties": false
+            },
+            "density_mode": {
+              "type": "string",
+              "enum": ["baseline", "continuity"]
+            },
+            "bounds": {
+              "type": "object",
+              "properties": {
+                "min_m": {
+                  "type": "array",
+                  "items": { "type": "number" },
+                  "minItems": 3,
+                  "maxItems": 3
+                },
+                "max_m": {
+                  "type": "array",
+                  "items": { "type": "number" },
+                  "minItems": 3,
+                  "maxItems": 3
+                }
+              },
+              "required": ["min_m", "max_m"],
+              "additionalProperties": false
+            },
+            "particles": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "position_m": {
+                    "type": "array",
+                    "items": { "type": "number" },
+                    "minItems": 3,
+                    "maxItems": 3
+                  }
+                },
+                "required": ["id", "position_m"],
+                "additionalProperties": false
+              },
+              "minItems": 1,
+              "maxItems": 4096
+            },
+            "velocities_m_s": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": { "type": "number" },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              "minItems": 1,
+              "maxItems": 4096
+            }
+          },
+          "required": ["kind", "time_s", "params", "density_mode", "bounds", "particles", "velocities_m_s"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "resume"
+            },
+            "revision": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "checkpoint": {
+              "type": "string",
+              "maxLength": 2097152
+            }
+          },
+          "required": ["kind", "revision", "checkpoint"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "steps": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 128
+    },
+    "storage": {
+      "type": "string",
+      "enum": ["stream", "csr"]
+    },
+    "boundary_error_gate": {
+      "type": "number",
+      "minimum": 0
+    }
+  },
+  "required": ["schema_version", "revision", "source", "steps", "storage", "boundary_error_gate"],
+  "additionalProperties": false
+}
