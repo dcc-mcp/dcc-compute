@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "revision": "plume-r1",
+  "storage": "sparse",
+  "dt_s": 0.05,
+  "steps": 2,
+  "project": true,
+  "reference_density_kg_m3": 1.2,
+  "buoyancy_m_s2_k": 0,
+  "divergence_tolerance_s_inv": 1e-8,
+  "max_pressure_iterations": 128,
+  "state": {
+    "revision": "plume-r1",
+    "time_s": 0,
+    "step_index": 0,
+    "origin_m": [-1.2, -0.8, -0.8],
+    "resolution": [24, 16, 16],
+    "voxel_m": 0.1,
+    "background_m_s": [1, 0, 0],
+    "tiles": [
+      {
+        "origin": [0, 4, 4],
+        "cells": [
+          {
+            "index": 23,
+            "density_kg_m3": 0.8,
+            "temperature_delta_k": 20,
+            "velocity_delta_m_s": [0, 0, 0]
+          },
+          {
+            "index": 39,
+            "density_kg_m3": 0.4,
+            "temperature_delta_k": 5,
+            "velocity_delta_m_s": [0, 0, 0]
+          }
+        ]
+      }
+    ]
+  }
+}

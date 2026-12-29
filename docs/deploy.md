@@ -29,7 +29,7 @@ Build everything with the following commands.
 
 ```sh
 vx cargo build -p dcc-compute-cli --locked --release --all-features --target-dir target/full
-vx python bindings/bundle.py build target/full/release target/sdk-full --revision "$(git rev-parse HEAD)" --features mesh particles texture scene motion render media cloth soft-body rigid
+vx python bindings/bundle.py build target/full/release target/sdk-full --revision "$(git rev-parse HEAD)" --features mesh particles texture scene motion render media cloth soft-body rigid volume
 vx python bindings/tests/bundle_contract.py target/full/release "$(git rev-parse HEAD)"
 ```
 
