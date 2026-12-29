@@ -125,6 +125,11 @@ pub static OPERATIONS: &[Operation] = &[
         "Compare supplied corner tangent frames and decoded linear normal samples to a reference. Invalid evidence stays unscored.",
         "texture-tangent-audit", dcc_compute_texture::tangent::audit
     ),
+    operation!(
+        "texture", "texture", "atlas-pad", "compute_texture_ops__pad_atlas",
+        "Rasterize one UV tile, return ownership and ambiguity, and extend raw RGBA8 into uncontested gutters by exact pixel distance.",
+        "texture-atlas-pad", dcc_compute_texture::atlas::pad
+    ),
 ];
 
 pub fn capabilities() -> Value {

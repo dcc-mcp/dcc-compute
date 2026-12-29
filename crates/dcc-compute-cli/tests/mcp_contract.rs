@@ -28,6 +28,14 @@ const CASES: &[Case] = &[
         "texture/tangent-audit.json",
         "schema_version",
     ),
+    (
+        "texture",
+        "texture",
+        "atlas-pad",
+        "compute_texture_ops__pad_atlas",
+        "texture/atlas-pad.json",
+        "schema_version",
+    ),
     // Each new operation must have a fixture independent of the dispatcher.
 ];
 

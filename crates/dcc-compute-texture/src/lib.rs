@@ -1,5 +1,6 @@
 //! Host-neutral, deterministic CPU procedural PBR material field evaluation and baking.
 
+pub mod atlas;
 pub mod bake;
 pub mod digest;
 pub mod field;
