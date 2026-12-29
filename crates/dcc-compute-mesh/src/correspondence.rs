@@ -46,7 +46,7 @@ pub struct CorrespondenceFace {
     pub vertices: [V; 3],
     /// Optional caller-authored normal. When omitted, the geometric winding
     /// normal is used. Either way the returned normal is unit length.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub normal: Option<V>,
     /// One authored UV set in face corner order. Requires a chart identity.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -69,7 +69,7 @@ pub struct CorrespondenceQuery {
     pub chart_id: Option<String>,
     /// Optional physical acceptance radius. A result outside this radius is
     /// explicit `unmapped`, even when a closest face exists.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_distance_m: Option<f64>,
 }
 
