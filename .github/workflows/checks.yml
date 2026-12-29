@@ -10,10 +10,15 @@ on:
         description: Verify and retain native macOS SDK archives for one day
         type: boolean
         default: false
+      macos_arch:
+        description: Native CPU for the optional macOS SDK
+        type: choice
+        default: arm64
+        options: [arm64, x86_64]
 permissions:
   contents: read
 concurrency:
-  group: compute-${{ github.workflow }}-${{ github.ref }}
+  group: compute-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && inputs.macos_sdk && inputs.macos_arch || 'checks' }}
   cancel-in-progress: true
 jobs:
   checks:
@@ -55,6 +60,8 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '20'
+      - name: Check shared simulation inputs and exact comparison rules
+        run: python -B bindings/tests/test_platform_results.py
       - name: Exercise a trusted out-of-process extension
         run: python bindings/tests/extension_contract.py target/release/dcc-compute${{ runner.os == 'Windows' && '.exe' || '' }}
       - name: Check installed Node and native guests on live kernel reports
@@ -118,7 +125,9 @@ jobs:
           python bindings/tests/parity.py target/release/dcc_compute_cli.dll target/release/dcc-compute.exe target/release/parity.exe
   macos:
     if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:macos')
-    runs-on: macos-15
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.macos_sdk && inputs.macos_arch == 'x86_64' && 'macos-15-intel' || 'macos-15' }}
+    env:
+      SDK_ARCH: ${{ inputs.macos_arch }}
     steps:
       - uses: actions/checkout@v4
       - name: Install Rust
@@ -140,10 +149,15 @@ jobs:
           RUSTFLAGS: -C link-arg=-Wl,-headerpad_max_install_names
         run: |
           set -euo pipefail
+          python -B bindings/tests/test_platform_results.py
+          test "$(uname -m)" = "$SDK_ARCH"
+          test "$(python -c 'import platform; print(platform.machine())')" = "$SDK_ARCH"
           cargo +1.98.1 build --locked --release -p dcc-compute-cli --all-features --target-dir target/full
           cargo +1.98.1 build --locked --release -p dcc-compute-cli --no-default-features --features mesh --target-dir target/mesh
           for profile in full mesh; do
             lib="target/$profile/release/libdcc_compute_cli.dylib"
+            test "$(lipo -archs "$lib")" = "$SDK_ARCH"
+            test "$(lipo -archs "target/$profile/release/dcc-compute")" = "$SDK_ARCH"
             id="@rpath/libdcc_compute_cli.dylib"
             if ! otool -D "$lib" | grep -Fxq "$id"; then
               install_name_tool -id "$id" "$lib"
@@ -158,7 +172,7 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.macos_sdk
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: dcc-compute-macos-${{ github.sha }}
+          name: dcc-compute-macos-${{ env.SDK_ARCH }}-${{ github.sha }}
           path: |
             target/verified-sdk/*.tar.gz
             target/verified-sdk/owner-motion.json
@@ -184,6 +198,8 @@ jobs:
           cli=target/full/release/dcc-compute
           card=target/guest/release/card-review
           anchor=target/anchor/bin/Release/anchor-review
+          test "$(lipo -archs "$card")" = "$SDK_ARCH"
+          test "$(lipo -archs "$anchor")" = "$SDK_ARCH"
           python -B bindings/tests/extension_contract.py "$cli"
           python -B bindings/tests/guest_contract.py "$cli" "$card"
           python -B bindings/tests/anchor_guest.py "$cli" "$anchor"
@@ -199,7 +215,7 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.macos_sdk
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: dcc-compute-guests-${{ github.sha }}
+          name: dcc-compute-guests-${{ env.SDK_ARCH }}-${{ github.sha }}
           path: target/native-guests.tar.gz
           retention-days: 1
           compression-level: 0

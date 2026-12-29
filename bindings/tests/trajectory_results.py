@@ -34,10 +34,17 @@ def write(path, data):
 
 
 def prepare(path):
-    # Generate the trigonometric owner motion once. Independent host math
-    # libraries can otherwise produce different inputs before Rust runs.
+    # Only the generated test transforms use a decimal grid. Normalize signed
+    # zero too, so independent runners start with identical JSON. The recorder
+    # never rounds a supplied transform or a result.
     ribbon = example("hair/ribbon_control.py")
-    motion = {str(hz): ribbon["request"](hz, True)["root_frames"] for hz in RATES}
+    motion = {}
+    for hz in RATES:
+        frames = ribbon["request"](hz, True)["root_frames"]
+        motion[str(hz)] = [
+            [[round(value, 11) or 0.0 for value in row] for row in frame]
+            for frame in frames
+        ]
     write(path, dict(format=1, owner_motion=motion))
 
 

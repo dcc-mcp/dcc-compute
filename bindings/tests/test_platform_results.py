@@ -1,6 +1,10 @@
 """Comparison tests contain only synthetic values, no recorded traces."""
 import copy
+import json
+from pathlib import Path
+import tempfile
 import unittest
+import trajectory_results
 from platform_results import compare
 
 
@@ -13,6 +17,18 @@ def sample():
 
 
 class TestComparison(unittest.TestCase):
+    def test_generated_motion_is_identical_for_independent_archive_builds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "motion.json"
+            trajectory_results.prepare(path)
+            motion = json.loads(path.read_bytes())
+        # Freeze the synthetic owner inputs, never the solver's output.
+        self.assertEqual(trajectory_results.digest(motion),
+                         "3d2115145b4d86c975c398f1262d5b468f188e219a2294f8c7fa58081725ff82")
+        changed = copy.deepcopy(motion)
+        changed["owner_motion"]["120"][0][0][3] += 1e-15
+        self.assertNotEqual(trajectory_results.digest(changed), trajectory_results.digest(motion))
+
     def test_subset_checks_every_smaller_profile_descriptor(self):
         left, right = sample(), sample()
         right["features"].append("hair")
