@@ -12,6 +12,9 @@ SDK or binary release.
   projection, reusable padded AABB broad phase and bounded XPBD library primitives.
 - `dcc-compute-particles`: exact-radius fixed-position neighbor SDK, on-demand and
   bounded CSR; library-only WCSPH reference state/step and explicit checkpoints.
+- `dcc-compute-texture`: deterministic CPU periodic scalar fields, editable PBR material
+  recipes (`stone_joint_v1`, `brushed_finish_v1`), wrapped tangent-space normals (`+Y`/`-Y`),
+  separate recipe/payload SHA-256 digests, and glTF 2.0 core height diagnostics.
 - `dcc-compute`: feature-selective CLI and read-only MCP stdio tools calling the
   same reference kernels. No source geometry repair, implicit host access, or
   production collision/physics certification is claimed.

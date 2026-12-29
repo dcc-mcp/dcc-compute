@@ -11,9 +11,9 @@ fn main() {
         return;
     }
     let r = (|| -> Result<serde_json::Value, String> {
-        if args.len() != 4 || !matches!(args[1].as_str(), "mesh" | "particles") {
+        if args.len() != 4 || !matches!(args[1].as_str(), "mesh" | "particles" | "texture") {
             return Err(
-                "usage: dcc-compute mesh inspect|swept|contact|reference-projection|scene-bounds input.json OR dcc-compute particles neighbors input.json OR dcc-compute mcp-serve".into(),
+                "usage: dcc-compute mesh inspect|swept|contact|reference-projection|scene-bounds input.json OR dcc-compute particles neighbors input.json OR dcc-compute texture evaluate-field|bake|preset input.json OR dcc-compute mcp-serve".into(),
             );
         }
         #[allow(unused_variables)]
@@ -62,6 +62,32 @@ fn main() {
             #[cfg(not(feature = "particles"))]
             ("particles", "neighbors") => {
                 Err("domain 'particles' is not enabled in this build".into())
+            }
+            #[cfg(feature = "texture")]
+            ("texture", "evaluate-field") => {
+                serde_json::to_value(dcc_compute_texture::evaluate_field(
+                    serde_json::from_str(&raw).map_err(|e| e.to_string())?,
+                )?)
+                .map_err(|e| e.to_string())
+            }
+            #[cfg(feature = "texture")]
+            ("texture", "bake") => serde_json::to_value(dcc_compute_texture::bake_material_report(
+                serde_json::from_str(&raw).map_err(|e| e.to_string())?,
+            )?)
+            .map_err(|e| e.to_string()),
+            #[cfg(feature = "texture")]
+            ("texture", "preset") => {
+                let v: serde_json::Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+                let name = v
+                    .get("preset")
+                    .and_then(|p| p.as_str())
+                    .ok_or_else(|| "missing string field 'preset'".to_string())?;
+                serde_json::to_value(dcc_compute_texture::preset_recipe(name)?)
+                    .map_err(|e| e.to_string())
+            }
+            #[cfg(not(feature = "texture"))]
+            ("texture", "evaluate-field" | "bake" | "preset") => {
+                Err("domain 'texture' is not enabled in this build".into())
             }
             _ => Err("unsupported operation".into()),
         }
