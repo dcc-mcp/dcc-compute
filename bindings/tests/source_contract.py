@@ -1,4 +1,5 @@
 """Check the archive produced from the current committed tree in a new directory."""
+import io
 import json
 import os
 import re
@@ -12,6 +13,25 @@ from zipfile import ZipFile
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
 import source_kit
+
+
+def verify_source_bytes(root, revision):
+    """Compare the exported files to Git objects, independent of checkout rules."""
+    cwd = str(source_kit.ROOT)
+    listing = subprocess.check_output(
+        ["git", "ls-tree", "-r", "-z", "--name-only", revision, "--", *source_kit.SOURCE],
+        cwd=cwd)
+    names = [source_kit.relative_name(p.decode("utf-8")) for p in listing.split(b"\0") if p]
+    assert names
+    query = "".join(revision + ":" + name.as_posix() + "\n" for name in names)
+    blobs = io.BytesIO(subprocess.check_output(
+        ["git", "cat-file", "--batch"], input=query.encode("utf-8"), cwd=cwd))
+    for name in names:
+        _, kind, size = blobs.readline().split()
+        expected = blobs.read(int(size))
+        if kind != b"blob" or blobs.read(1) != b"\n" or expected != (root / name).read_bytes():
+            raise AssertionError("Export differs from committed source: " + str(name))
+    assert not blobs.read(1)
 
 
 def verify_doc_links(root, records):
@@ -42,6 +62,7 @@ def verify(path):
         records = {p.relative_to(root).as_posix(): source_kit.file_record(p)
                    for p in root.rglob("*") if p.is_file() and p.name != "source-kit.json"}
         assert manifest["files"] == records
+        verify_source_bytes(root, manifest["source_revision"])
         verify_doc_links(root, records)
         assert manifest["dependencies"] and all(
             item in records for dep in manifest["dependencies"] for item in dep["notices"])
