@@ -128,3 +128,23 @@ intermediate frame measured 6.9291 mm. Reopening checked the shared action
 and armature, bone matrices, image bytes, UVs, corner frames, weights and
 evaluated vertices. This evidence covers the synthetic hinge. Character
 assets and separately licensed production meshes require further validation.
+
+## Reusing repeated surface samples
+
+On an unchanged target surface, neighboring source triangles often share
+vertices and edge midpoints. A directed sample pass reuses a distance
+only for a bit-identical point. Every occurrence still contributes to the
+percentile and costs the full target triangle count. The cache is discarded
+before changing direction, candidate, target or pose. At most 3,584 point
+entries are possible per pass on a 512-face asset.
+
+Edge ranking is separate from the sample budget. An eligible interior
+edge consumes two incidences. With at most 512 faces, a ranking pass can
+score at most 768 edges. Each accepted contraction removes two faces, so
+there are at most 256 passes. Each pose penalty checks the endpoint weights
+for up to four objective poses. Only a successful contraction triggers
+another ranking pass.
+
+A synthetic regression evaluates both directions by direct point-to-triangle
+distance. It checks the maximum, 95th percentile and number of samples,
+including repeated positions, and rejects a budget one unit too small.
