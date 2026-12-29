@@ -3,7 +3,7 @@
 #[cfg(feature = "cloth")]
 pub mod cloth;
 pub mod contact;
-#[cfg(feature = "cloth")]
+#[cfg(any(feature = "cloth", feature = "soft-body"))]
 pub mod continuum;
 pub mod correspondence;
 pub mod curve_sweep;
@@ -15,6 +15,8 @@ pub mod remesh;
 pub mod rig;
 pub mod scatter;
 pub mod scene;
+#[cfg(feature = "soft-body")]
+pub mod soft_body;
 pub mod spatial;
 pub mod strand;
 mod topology;

@@ -28,6 +28,7 @@ the host adapter.
 | [#33](https://github.com/dcc-mcp/dcc-compute/issues/33) | [`motion reduce`](../examples/motion/reduce.json) | [Protected STEP and LINEAR keys](motion-reduction.md). Bounds apply to the supported rigid hierarchy and interpolation. |
 | [#45](https://github.com/dcc-mcp/dcc-compute/issues/45) | [`mesh curve-sweep`](../examples/mesh/curve-sweep.json) | [Editable open sweeps](curve-sweep.md), section identities, cap normals and corner UVs. Local diagnostics cannot rule out every global intersection. |
 | [#69](https://github.com/dcc-mcp/dcc-compute/issues/69) | [`cloth membrane`](../examples/cloth/membrane.json) | [Anisotropic membrane, flat hinges and attachments](cloth.md). Collision is limited to one translating plane. |
+| [#70](https://github.com/dcc-mcp/dcc-compute/issues/70) | [`soft-body deform`](../examples/soft-body/deform.json) | [Corotated tetrahedra](soft-body.md), load and recovery, signed volume and mapped skin. Inverted elements are refused. |
 
 Baseline [`mesh inspect`](../examples/mesh/static-crossing.json),
 [topology checks](../examples/mesh/topology-broadphase.json),

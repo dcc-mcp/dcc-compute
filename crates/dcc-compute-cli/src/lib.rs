@@ -292,6 +292,13 @@ pub static OPERATIONS: &[Operation] = &[
         ports::Spec::new("state", "state", ports::Object, "meters", "world", Some("seconds")),
         "cloth/membrane.json"
     ),
+    operation!(
+        "soft-body", "soft-body", "deform", "compute_soft_body_ops__deform",
+        "Evaluate SI corotated tetrahedral elasticity, mass and skin positions or integrate explicit loads and attachments. Refuse inverted, singular and unsupported elements.",
+        "soft-body-deform", dcc_compute_mesh::soft_body::simulate,
+        ports::Spec::new("state", "state", ports::Object, "meters", "world", Some("seconds")),
+        "soft-body/deform.json"
+    ),
 ];
 
 pub fn capabilities() -> Value {

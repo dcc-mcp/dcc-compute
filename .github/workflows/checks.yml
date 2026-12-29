@@ -54,7 +54,7 @@ jobs:
       - name: Relocate selected clients and link independent C and C++ consumers
         run: python bindings/tests/bundle_contract.py target/release ${{ github.sha }}
       - name: Verify the cookbook against the full CLI and stdio MCP registry
-        run: python examples/smoke.py target/release/dcc-compute --features mesh particles texture scene motion render media cloth
+        run: python examples/smoke.py target/release/dcc-compute --features mesh particles texture scene motion render media cloth soft-body
       - name: Check the sampled hinge pose against an independent distance oracle
         run: python examples/mesh/check_hinge.py target/release/dcc-compute${{ runner.os == 'Windows' && '.exe' || '' }}
       - name: Compare particle pressure modes and checkpoint restarts
