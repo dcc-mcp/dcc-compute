@@ -117,9 +117,16 @@ only the mesh and CLI workspace crates plus their registry dependencies.
 
 ## Verify native development archives
 
-For macOS, run **Compute checks** manually with the `macos_sdk` input
-enabled. Ordinary pull requests retain the Linux and Windows checks.
-The optional step uses the native macOS runner and Python 3.12, builds both
+For macOS, run **Compute checks** manually with `macos_sdk` enabled.
+Choose `arm64` for Apple Silicon or `x86_64` for Intel in `macos_arch`.
+Each run targets one architecture. Each target has its own concurrency
+group, separate from ordinary pull request and main branch checks.
+Ordinary pull requests retain the Linux and Windows checks.
+
+The workflow checks the host, Python interpreter, CLI, library and both
+compiled example guests against the requested CPU before uploading the
+corresponding archives. Artifact names include the CPU and commit.
+The optional step uses a native macOS runner and Python 3.12, builds both
 profiles in separate directories and checks that the library uses an
 `@rpath` install name. The development binaries use ad hoc signatures
 and have no Developer ID signature or notarization.
@@ -205,9 +212,13 @@ output are checked separately so an inconsistent initial condition cannot
 be mistaken for a solver change. Neither timings nor presentation rounding
 are used in this comparison. Retain the original inputs for diagnosis.
 
-In particular, generating the owner motion independently with two host
-math libraries can change the submitted transforms. The shared control
-file prevents that difference. The cloth bend readout, rigid spin update
+Independent runners can differ in the last bits of trigonometric functions.
+Only `prepare` rounds its synthetic owner transforms to 11 decimal places
+and writes zero with a consistent sign. A fixture digest checks these
+generated inputs across platforms. The recorder uses the supplied file as
+written. It never rounds requests or responses for comparison.
+
+The cloth bend readout, rigid spin update
 and deformable damping use the same software math as the short controls.
 The soft-body example uses an accurate sum for its reported mean height.
 The example's averaging step is outside the simulation kernel.
