@@ -167,6 +167,43 @@ jobs:
           retention-days: 1
           compression-level: 0
           if-no-files-found: error
+      - name: Build and exercise standalone extension examples
+        if: github.event_name == 'workflow_dispatch' && inputs.macos_sdk
+        timeout-minutes: 12
+        env:
+          RUSTUP_TOOLCHAIN: 1.98.1
+          COPYFILE_DISABLE: '1'
+        run: |
+          set -euo pipefail
+          python -m pip install --target target/headers --no-deps --only-binary=:all: --require-hashes \
+            -r examples/extensions/anchor-review/headers.txt
+          cmake -S examples/extensions/anchor-review -B target/anchor -DCMAKE_BUILD_TYPE=Release \
+            -DNLOHMANN_INCLUDE_DIR="$PWD/target/headers/nlohmann_json/include"
+          cmake --build target/anchor --config Release
+          cargo build --locked --release -p card-review --target-dir target/guest
+          cli=target/full/release/dcc-compute
+          card=target/guest/release/card-review
+          anchor=target/anchor/bin/Release/anchor-review
+          python -B bindings/tests/extension_contract.py "$cli"
+          python -B bindings/tests/guest_contract.py "$cli" "$card"
+          python -B bindings/tests/anchor_guest.py "$cli" "$anchor"
+          mkdir target/guests
+          python -B examples/extensions/stage_card.py "$card" target/guests/card-review > target/guests/card.pin
+          python -B examples/extensions/stage_native.py "$anchor" target/guests/anchor-review \
+            examples/extensions/anchor-review/manifest.json > target/guests/anchor.pin
+          cp LICENSE examples/extensions/anchor-review/NOTICE.txt target/guests/
+          python -B bindings/source_kit.py target/guests/Rust-source.zip
+          tar -czf target/native-guests.tar.gz -C target/guests \
+            card-review anchor-review card.pin anchor.pin LICENSE NOTICE.txt Rust-source.zip
+      - name: Retain tested native guests with sources and notices
+        if: github.event_name == 'workflow_dispatch' && inputs.macos_sdk
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dcc-compute-guests-${{ github.sha }}
+          path: target/native-guests.tar.gz
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
 
   contract:
     uses: dcc-mcp/.github/.github/workflows/repo-contract.yml@main
