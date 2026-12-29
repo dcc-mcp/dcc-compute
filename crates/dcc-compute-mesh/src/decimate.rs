@@ -1,4 +1,8 @@
 //! Deterministic bounded edge-restricted quadric simplification.
+pub mod attributes;
+pub mod skin;
+pub mod surface;
+
 use crate::{
     add, dot,
     edit::{self, Materials},
@@ -25,6 +29,8 @@ pub struct Request {
     pub protected_edges: Vec<[String; 2]>,
     #[serde(default)]
     pub face_materials: Materials,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attributes: Option<attributes::Attributes>,
 }
 #[derive(Debug, Serialize)]
 pub struct Report {
@@ -41,6 +47,8 @@ pub struct Report {
     pub face_map: BTreeMap<String, Option<String>>,
     pub face_materials: Materials,
     pub collapses: Vec<Collapse>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attributes: Option<attributes::AttributeReport>,
     pub object: Object,
 }
 #[derive(Debug, Serialize)]
@@ -49,6 +57,8 @@ pub struct Collapse {
     pub removed: String,
     pub segment_parameter: f64,
     pub quadric_cost_m2: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attribute_cost_m2: Option<f64>,
 }
 #[derive(Clone, Copy, Default)]
 struct Quadric([[f64; 4]; 4]);
@@ -141,6 +151,60 @@ pub(crate) fn contract(
     Some((result, next))
 }
 
+struct Candidate {
+    keep: usize,
+    remove: usize,
+    t: f64,
+    geometry_cost: f64,
+    attribute_cost: Option<f64>,
+    length: f64,
+}
+
+impl Candidate {
+    fn total_cost(&self) -> f64 {
+        self.geometry_cost + self.attribute_cost.unwrap_or_default()
+    }
+}
+
+fn ranked_edges(
+    object: &Object,
+    mesh: &Topology,
+    quadrics: &[Quadric],
+    locked: &BTreeSet<String>,
+    asset: Option<&attributes::State>,
+) -> Vec<Candidate> {
+    let id = |i: usize| object.vertices[i].id.as_str();
+    let mut candidates = Vec::new();
+    for (&(mut a, mut b), adj) in &mesh.edges {
+        if adj.len() != 2 || locked.contains(id(a)) || locked.contains(id(b)) {
+            continue;
+        }
+        if id(a) > id(b) {
+            std::mem::swap(&mut a, &mut b)
+        }
+        let mut q = quadrics[a];
+        q.add(&quadrics[b]);
+        let (geometry_cost, t) = q.best(mesh.points[a], mesh.points[b]);
+        let position = crate::lerp(mesh.points[a], mesh.points[b], t);
+        candidates.push(Candidate {
+            keep: a,
+            remove: b,
+            t,
+            geometry_cost,
+            attribute_cost: asset.map(|s| s.penalty(id(a), id(b), position, t)),
+            length: len(sub(mesh.points[a], mesh.points[b])),
+        })
+    }
+    candidates.sort_unstable_by(|x, y| {
+        x.total_cost()
+            .total_cmp(&y.total_cost())
+            .then(x.length.total_cmp(&y.length))
+            .then(id(x.keep).cmp(id(y.keep)))
+            .then(id(x.remove).cmp(id(y.remove)))
+    });
+    candidates
+}
+
 pub fn decimate(r: Request) -> Result<Report, String> {
     if r.schema_version != 1
         || !id(&r.revision)
@@ -156,13 +220,26 @@ pub fn decimate(r: Request) -> Result<Report, String> {
         (None, Some(x)) if x > 0. && x <= 1. => (x * o.faces.len() as f64).ceil() as usize,
         _ => return Err("supply one valid target_faces or target_ratio".into()),
     };
-    let locked = edit::locked(
+    let mut locked = edit::locked(
         &o,
         &t,
         &r.face_materials,
         &r.protected_edges,
         r.feature_angle_deg,
     )?;
+    let mut asset = r
+        .attributes
+        .map(|fields| {
+            attributes::State::prepare(
+                fields,
+                &o,
+                &t,
+                &r.face_materials,
+                &mut locked,
+                r.max_deviation_m,
+            )
+        })
+        .transpose()?;
     let before = edit::quality(&o, &t);
     let source = edit::triangles(&o, r.unit);
     let mut qs = quadrics(&o, &t);
@@ -181,33 +258,14 @@ pub fn decimate(r: Request) -> Result<Report, String> {
         if collapses.len() >= r.max_collapses {
             break "collapse_budget";
         }
-        let mut candidates = vec![];
-        for (&(mut a, mut b), adj) in &t.edges {
-            if adj.len() != 2
-                || locked.contains(&o.vertices[a].id)
-                || locked.contains(&o.vertices[b].id)
-                || o.faces.len() - 2 < target
-            {
-                continue;
-            }
-            if o.vertices[a].id > o.vertices[b].id {
-                std::mem::swap(&mut a, &mut b)
-            }
-            let mut q = qs[a];
-            q.add(&qs[b]);
-            let (cost, u) = q.best(t.points[a], t.points[b]);
-            candidates.push((cost, len(sub(t.points[a], t.points[b])), a, b, u))
+        if o.faces.len() - target < 2 {
+            break "topology_or_protection";
         }
-        candidates.sort_unstable_by(|x, y| {
-            x.0.total_cmp(&y.0)
-                .then(x.1.total_cmp(&y.1))
-                .then(o.vertices[x.2].id.cmp(&o.vertices[y.2].id))
-                .then(o.vertices[x.3].id.cmp(&o.vertices[y.3].id))
-        });
-        let mut limited = false;
-        for (cost, _, a, b, u) in candidates {
+        let mut limit_reason = "topology_or_protection";
+        for edge in ranked_edges(&o, &t, &qs, &locked, asset.as_ref()) {
+            let (a, b, u) = (edge.keep, edge.remove, edge.t);
             let effort = o.faces.len()
-                * if r.max_deviation_m.is_some() {
+                * if r.max_deviation_m.is_some() && asset.is_none() {
                     14 * source.len()
                 } else {
                     1
@@ -220,14 +278,38 @@ pub fn decimate(r: Request) -> Result<Report, String> {
             let Some((candidate, next)) = contract(&o, &t, a, b, p, r.unit) else {
                 continue;
             };
+            let kept = o.vertices[a].id.clone();
+            let removed = o.vertices[b].id.clone();
             if let Some(limit) = r.max_deviation_m {
-                if edit::deviation(&source, &edit::triangles(&candidate, r.unit)).max_m > limit {
-                    limited = true;
+                let triangles = edit::triangles(&candidate, r.unit);
+                if let Some(state) = &mut asset {
+                    let Ok(rest) = edit::sample_stats(&source, &triangles, &mut work) else {
+                        break 'reduce "work_budget";
+                    };
+                    if rest.max_m > limit {
+                        limit_reason = "sampled_error_limit";
+                        continue;
+                    }
+                    let step = attributes::Step {
+                        keep: &kept,
+                        remove: &removed,
+                        t: u,
+                        object: &candidate,
+                        topology: &next,
+                    };
+                    match state.trial(&step, rest, &mut work) {
+                        Ok(staged) => state.commit(staged, &candidate),
+                        Err("work_budget") => break 'reduce "work_budget",
+                        Err(reason) => {
+                            limit_reason = reason;
+                            continue;
+                        }
+                    }
+                } else if edit::deviation(&source, &triangles).max_m > limit {
+                    limit_reason = "sampled_error_limit";
                     continue;
                 }
             }
-            let kept = o.vertices[a].id.clone();
-            let removed = o.vertices[b].id.clone();
             for dst in vertex_map.values_mut() {
                 if *dst == removed {
                     dst.clone_from(&kept)
@@ -237,7 +319,8 @@ pub fn decimate(r: Request) -> Result<Report, String> {
                 kept,
                 removed,
                 segment_parameter: u,
-                quadric_cost_m2: cost,
+                quadric_cost_m2: edge.geometry_cost,
+                attribute_cost_m2: edge.attribute_cost,
             });
             let other = qs[b];
             qs[a].add(&other);
@@ -246,11 +329,7 @@ pub fn decimate(r: Request) -> Result<Report, String> {
             t = next;
             continue 'reduce;
         }
-        break if limited {
-            "sampled_error_limit"
-        } else {
-            "topology_or_protection"
-        };
+        break limit_reason;
     };
     let mut materials = Materials::new();
     for f in &o.faces {
@@ -270,6 +349,7 @@ pub fn decimate(r: Request) -> Result<Report, String> {
         before,
         after,
         locked_vertices: locked,
+        attributes: asset.map(|state| state.report),
         vertex_map,
         face_map,
         face_materials: materials,

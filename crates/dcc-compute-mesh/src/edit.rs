@@ -147,27 +147,35 @@ pub struct Deviation {
     pub reverse_m: f64,
     pub max_m: f64,
 }
+fn samples([a, b, c]: Tri) -> [V; 7] {
+    [
+        a,
+        b,
+        c,
+        mul(add(a, b), 0.5),
+        mul(add(b, c), 0.5),
+        mul(add(c, a), 0.5),
+        mul(add(add(a, b), c), 1. / 3.),
+    ]
+}
+
+fn closest(p: V, to: &[Tri], cutoff: f64) -> f64 {
+    let mut min = f64::INFINITY;
+    for &t in to {
+        min = min.min(point_tri(p, t));
+        if min <= cutoff {
+            break;
+        }
+    }
+    min
+}
+
 pub(crate) fn deviation(a: &[Tri], b: &[Tri]) -> Deviation {
     fn directed(from: &[Tri], to: &[Tri]) -> f64 {
         let mut max = 0_f64;
-        for &[a, b, c] in from {
-            for p in [
-                a,
-                b,
-                c,
-                mul(add(a, b), 0.5),
-                mul(add(b, c), 0.5),
-                mul(add(c, a), 0.5),
-                mul(add(add(a, b), c), 1. / 3.),
-            ] {
-                let mut min = f64::INFINITY;
-                for &t in to {
-                    min = min.min(point_tri(p, t));
-                    if min <= max {
-                        break;
-                    }
-                }
-                max = max.max(min);
+        for &triangle in from {
+            for p in samples(triangle) {
+                max = max.max(closest(p, to, max));
             }
         }
         max
@@ -179,5 +187,86 @@ pub(crate) fn deviation(a: &[Tri], b: &[Tri]) -> Deviation {
         forward_m,
         reverse_m,
         max_m: forward_m.max(reverse_m),
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct SampleStats {
+    pub samples: usize,
+    pub identical_samples: usize,
+    pub p95_m: f64,
+    pub max_m: f64,
+}
+
+impl SampleStats {
+    pub(crate) fn unchanged(faces: usize) -> Self {
+        Self {
+            samples: 14 * faces,
+            identical_samples: 14 * faces,
+            p95_m: 0.,
+            max_m: 0.,
+        }
+    }
+}
+
+/// Exact triangle matches contribute seven zero distances. Charge the full
+/// target size for each remaining point even if the nearest test exits early.
+pub(crate) fn sample_stats(
+    a: &[Tri],
+    b: &[Tri],
+    work: &mut usize,
+) -> Result<SampleStats, &'static str> {
+    let key = |triangle: &Tri| triangle.map(|v| v.map(f64::to_bits));
+    let mut distances = Vec::with_capacity(7 * (a.len() + b.len()));
+    let mut identical_samples = 0;
+    for (from, to) in [(a, b), (b, a)] {
+        *work = work
+            .checked_sub(to.len() + from.len())
+            .ok_or("work_budget")?;
+        let present: BTreeSet<_> = to.iter().map(key).collect();
+        for triangle in from {
+            if present.contains(&key(triangle)) {
+                identical_samples += 7;
+                distances.extend([0.; 7]);
+                continue;
+            }
+            *work = work.checked_sub(7 * to.len()).ok_or("work_budget")?;
+            for p in samples(*triangle) {
+                distances.push(closest(p, to, 0.));
+            }
+        }
+    }
+    distances.sort_unstable_by(f64::total_cmp);
+    let n = distances.len();
+    Ok(SampleStats {
+        samples: n,
+        identical_samples,
+        p95_m: distances[(95 * n).div_ceil(100) - 1],
+        max_m: distances[n - 1],
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn identical_faces_preserve_the_sample_distribution_and_work_bound() {
+        let a = [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]];
+        let b = a.map(|v| add(v, [0., 0., 2.]));
+        let source = vec![a; 20];
+        let mut target = source.clone();
+        target[0] = b;
+        let mut work = 220;
+        let stats = sample_stats(&source, &target, &mut work).unwrap();
+        assert_eq!(work, 0);
+        assert_eq!(stats.samples, 280);
+        assert_eq!(stats.identical_samples, 273);
+        assert_eq!(stats.max_m, 2.);
+        assert_eq!(stats.p95_m, 0.);
+        assert_eq!(
+            sample_stats(&source, &target, &mut 219).unwrap_err(),
+            "work_budget"
+        );
     }
 }

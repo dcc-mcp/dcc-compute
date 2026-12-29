@@ -210,10 +210,10 @@ pub static OPERATIONS: &[Operation] = &[
     ),
     operation!(
         "mesh", "mesh", "decimate", "compute_mesh_ops__decimate",
-        "Build a separate geometry-only LOD using bounded quadric edge contraction, protected boundaries and measured two-sided surface samples.",
+        "Build a separate LOD using bounded quadrics and measured two-sided samples. Optional UV, tangent and skin fields require an explicit rest error bound and checked pose inputs for skinning.",
         "mesh-decimate", dcc_compute_mesh::decimate::decimate,
         ports::Spec::new("object", "object", ports::Object, "/unit", "world", None),
-        "mesh/decimate.json"
+        "mesh/decimate-attributes.json"
     ),
     operation!(
         "mesh", "mesh", "remesh", "compute_mesh_ops__remesh_patch",

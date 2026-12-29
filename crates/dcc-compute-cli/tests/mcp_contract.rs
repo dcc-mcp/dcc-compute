@@ -89,7 +89,7 @@ const CASES: &[Case] = &[
         "mesh",
         "decimate",
         "compute_mesh_ops__decimate",
-        "mesh/decimate.json",
+        "mesh/decimate-attributes.json",
         "schema_version",
     ),
     (
