@@ -210,6 +210,11 @@ pub static OPERATIONS: &[Operation] = &[
         "Bake a bounded editable recipe into raw row-major material channels. Return the recipe and payload digests alongside the data. No file writes.",
         "texture-pixels", dcc_compute_texture::bake::pixels
     ),
+    operation!(
+        "mesh", "mesh", "reference-contour", "compute_mesh_ops__reference_contour",
+        "Measure bidirectional visible silhouette distances and return calibrated depth, signed disagreement and stable face identities. No inferred pose or geometry edits.",
+        "mesh-reference-projection", dcc_compute_mesh::reference_projection::project_contours
+    ),
 ];
 
 pub fn capabilities() -> Value {

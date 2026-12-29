@@ -164,6 +164,14 @@ const CASES: &[Case] = &[
         "texture/pixels.json",
         "schema_version",
     ),
+    (
+        "mesh",
+        "mesh",
+        "reference-contour",
+        "compute_mesh_ops__reference_contour",
+        "mesh/reference-contour.json",
+        "schema_version",
+    ),
     // Each new operation must have a fixture independent of the dispatcher.
 ];
 
