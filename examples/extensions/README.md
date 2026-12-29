@@ -117,8 +117,8 @@ and a threshold from standard input.
 ```
 
 The response reports one flagged sample, a peak of 9 degrees at 0.2 s
-and the original revision. A different native language, including C++,
-can implement this same stdin/stdout contract without the Rust ABI.
+and the original revision. The [C++ example](anchor-review/main.cpp) uses
+the same process contract without depending on the Rust ABI.
 Build a standalone executable with system dependencies available in the
 host's restricted child environment. No adjacent data files are copied.
 
@@ -127,3 +127,43 @@ The Python API uses `invoke(..., node=trusted_path)` or
 [integration tests](../../bindings/tests/guest_contract.py) run both
 guests on real reports, verify malformed and untrusted inputs fail, and
 check both the module and command-line paths.
+
+### Compare two attachment reports in C++17
+
+The optional [anchor-review](anchor-review/manifest.json) guest compares two
+[mesh follow](../../docs/surface-follow.md) reports. It matches by anchor ID
+even if the host changes row order. It returns lost, restored and still
+blocked IDs in the current order. Replacing the object, binding revision,
+topology revision or ID set refuses the comparison. The adapter must
+preserve those identities and supply reports in the intended order.
+
+This guest alone needs CMake 3.18+, a C++17 compiler and the
+`nlohmann/json.hpp` headers (tested with 3.12.0). Supply an existing include
+directory with `-DNLOHMANN_INCLUDE_DIR=...` if it is outside the normal search
+paths. No header download or additional dependency is part of a kernel build.
+
+```sh
+cmake -S examples/extensions/anchor-review -B target/anchor -DCMAKE_BUILD_TYPE=Release
+cmake --build target/anchor --config Release
+python bindings/tests/anchor_guest.py target/release/dcc-compute target/anchor/bin/Release/anchor-review
+```
+
+Use a CLI with the mesh feature. Append `.exe` to the two executable paths
+on Windows. The [test](../../bindings/tests/anchor_guest.py) invokes the CLI
+on adjacent triangles, reverses a different face in each frame, changes
+row order and checks both the transitions and refusal cases.
+
+For your own native guest, use [stage_native.py](stage_native.py) with
+`EXECUTABLE NEW_DIRECTORY MANIFEST_TEMPLATE`. Supply a reviewed stdio-2
+template with entry `main`. Staging selects the platform filename, validates
+the package without executing it and prints a fingerprint. Compare it to
+your independently approved value before invoking the guest with
+`--native`. Existing directories are refused.
+
+When the manual macOS SDK check is selected, it also builds both native
+guests. Only that optional check installs the hash-pinned
+[header package](anchor-review/headers.txt) into its own build directory.
+The one-day guest artifact includes the staged examples, their fingerprints,
+the [C++ notices](anchor-review/NOTICE.txt) and the offline workspace with
+Rust dependency licenses. These fingerprints identify the builds tested by
+CI. Your application still owns the trust decision.

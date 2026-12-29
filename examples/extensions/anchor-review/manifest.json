@@ -1,0 +1,29 @@
+{
+  "protocol": "dcc-compute/stdio-2",
+  "plugin": "example.anchor_review",
+  "version": 2,
+  "operation": "compare_anchors",
+  "entry": "main",
+  "read_only": true,
+  "input": {
+    "before_revision": "string",
+    "before_bind_revision": "string",
+    "before_topology_revision": "string",
+    "before_object_id": "string",
+    "before_ids": "string[]",
+    "before_states": "string[]",
+    "revision": "string",
+    "bind_revision": "string",
+    "topology_revision": "string",
+    "object_id": "string",
+    "ids": "string[]",
+    "states": "string[]"
+  },
+  "output": {
+    "before_revision": "string",
+    "revision": "string",
+    "lost": "string[]",
+    "restored": "string[]",
+    "still_blocked": "string[]"
+  }
+}
