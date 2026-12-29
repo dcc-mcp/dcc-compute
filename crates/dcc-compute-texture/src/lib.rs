@@ -4,6 +4,7 @@ pub mod bake;
 pub mod digest;
 pub mod field;
 pub mod recipe;
+pub mod tangent;
 
 pub use bake::{
     bake_material, bake_material_report, derive_wrapped_normals, evaluate_field, BakeReport,

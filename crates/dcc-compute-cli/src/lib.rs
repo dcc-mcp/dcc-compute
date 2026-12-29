@@ -120,6 +120,11 @@ pub static OPERATIONS: &[Operation] = &[
         "Get an editable material recipe by name.",
         "texture-preset", preset
     ),
+    operation!(
+        "texture", "texture", "tangent-audit", "compute_texture_ops__audit_tangent_space",
+        "Compare supplied corner tangent frames and decoded linear normal samples to a reference. Invalid evidence stays unscored.",
+        "texture-tangent-audit", dcc_compute_texture::tangent::audit
+    ),
 ];
 
 pub fn capabilities() -> Value {

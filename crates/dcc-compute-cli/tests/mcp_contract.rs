@@ -11,6 +11,100 @@ const SWEPT: &str = "compute_mesh_ops__inspect_swept_primitives";
 const CONTACTS: &str = "compute_mesh_ops__query_contacts";
 const CORRESPONDENCE: &str = "compute_mesh_ops__query_surface_correspondence";
 const NEIGHBORS: &str = "compute_particle_ops__inspect_neighbors";
+type Case = (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+);
+const CASES: &[Case] = &[
+    (
+        "texture",
+        "texture",
+        "tangent-audit",
+        "compute_texture_ops__audit_tangent_space",
+        "texture/tangent-audit.json",
+        "schema_version",
+    ),
+    // Each new operation must have a fixture independent of the dispatcher.
+];
+
+fn enabled(feature: &str) -> bool {
+    match feature {
+        "mesh" => cfg!(feature = "mesh"),
+        "texture" => cfg!(feature = "texture"),
+        "particles" => cfg!(feature = "particles"),
+        _ => panic!("missing test feature {feature}"),
+    }
+}
+
+#[test]
+fn fixture_catalogue_and_transport_equivalence() {
+    let mut server = Server::new();
+    server.init("2025-11-25");
+    let catalogue = server.rpc(json!("catalogue"), "tools/list", json!({}));
+    let list = catalogue["result"]["tools"].as_array().unwrap();
+    let mut seen = std::collections::BTreeSet::new();
+    for &(feature, domain, command, name, fixture, negative) in CASES {
+        assert!(seen.insert(name));
+        let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples")
+            .join(fixture);
+        let raw = std::fs::read(&file).unwrap();
+        let args: Value = serde_json::from_slice(&raw).unwrap();
+        let advertised = list.iter().find(|v| v["name"] == name);
+        assert_eq!(advertised.is_some(), enabled(feature), "{name}");
+        let call = |server: &mut Server, a: &Value| {
+            server.rpc(
+                json!(name),
+                "tools/call",
+                json!({"name":name,"arguments":a}),
+            )
+        };
+        let actual = call(&mut server, &args);
+        let cli = Command::new(env!("CARGO_BIN_EXE_dcc-compute"))
+            .args([domain, command])
+            .arg(&file)
+            .output()
+            .unwrap();
+        if !enabled(feature) {
+            assert_eq!(actual["error"]["code"], -32602);
+            assert_eq!(cli.status.code(), Some(2));
+            assert!(String::from_utf8_lossy(&cli.stderr).contains("not enabled"));
+            continue;
+        }
+        let sdk = dcc_compute_cli::invoke(domain, command, args.clone());
+        assert_eq!(sdk["ok"], true, "{name} {sdk}");
+        assert_eq!(
+            actual["result"]["content"][0]["text"],
+            sdk.to_string(),
+            "{name}"
+        );
+        assert_eq!(actual["result"]["isError"], false);
+        assert!(
+            cli.status.success(),
+            "{}",
+            String::from_utf8_lossy(&cli.stderr)
+        );
+        assert_eq!(
+            String::from_utf8(cli.stdout).unwrap().trim_end(),
+            sdk.to_string(),
+            "{name}"
+        );
+        assert_eq!(std::fs::read(&file).unwrap(), raw);
+        let mut invalid = args;
+        invalid[negative] = json!(99);
+        let response = call(&mut server, &invalid);
+        assert_eq!(response["result"]["isError"], true, "{name}");
+        assert_eq!(
+            response["result"]["structuredContent"]["error_code"],
+            "invalid_or_unsupported_input"
+        );
+    }
+    server.close();
+}
 struct Server {
     child: Child,
     stdin: ChildStdin,
@@ -104,7 +198,8 @@ fn feature_profile_catalogue_and_disabled_domain_refusal() {
     let tools = l["result"]["tools"].as_array().unwrap();
     let expected_count = (if cfg!(feature = "mesh") { 6 } else { 0 })
         + (if cfg!(feature = "particles") { 1 } else { 0 })
-        + (if cfg!(feature = "texture") { 2 } else { 0 });
+        + (if cfg!(feature = "texture") { 2 } else { 0 })
+        + CASES.iter().filter(|case| enabled(case.0)).count();
     assert_eq!(tools.len(), expected_count);
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
     assert_eq!(names.contains(&INSPECT), cfg!(feature = "mesh"));
@@ -210,7 +305,7 @@ fn actual_stdio_three_way_parity() {
     assert_eq!(r["result"]["serverInfo"]["name"], "dcc-compute");
     let l = s.rpc(json!(1), "tools/list", json!({}));
     let tools = l["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), if cfg!(feature = "texture") { 9 } else { 7 });
+    assert!(tools.iter().any(|tool| tool["name"] == NEIGHBORS));
     for (name, op, file) in [
         (INSPECT, "inspect", "static-crossing.json"),
         (INSPECT, "inspect", "topology-broadphase.json"),
