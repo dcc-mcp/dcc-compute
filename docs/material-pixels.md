@@ -37,6 +37,9 @@ bytes for stone and 1,105 bytes for brushed.
 The benchmark's U8 size is the nominal raw count, independent of the PNG
 measurements. No assertion of photographic realism or GPU throughput.
 
+See the [fixed-light study](material-study.md) for the two editable materials,
+three viewing distances, pixel checks after reopening and measured edit response.
+
 ## Run the fixture
 
 ```sh
