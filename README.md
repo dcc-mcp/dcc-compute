@@ -1,68 +1,64 @@
 # dcc-compute
 
-Agent-first, host-neutral Rust computation kernels for geometry, rigging, motion,
-simulation and media. This workspace is experimental (workspace version `0.0.0`,
-JSON input schema 1); pin a source revision rather than assume an installed stable
-SDK or binary release.
+Host-neutral Rust kernels for geometry, animation, simulation and media.
+Run one operation on explicit data and receive a report or a new editable
+result. A host adapter owns scene reads and writes. The workspace is
+experimental, with version `0.0.0` and a versioned JSON ABI. Pin a source
+revision and discover the installed operations before use.
 
-## Available now
-
-- `dcc-compute-mesh`: typed snapshot quality inspection, explicit temporal primitive
-  sweep, static/swept vertex-face and edge-edge contact, calibrated reference
-  projection, deterministic surface correspondence, reusable padded AABB broad
-  phase and bounded XPBD library primitives.
-- `dcc-compute-particles`: exact-radius fixed-position neighbor SDK, on-demand and
-  bounded CSR; library-only WCSPH reference state/step and explicit checkpoints.
-- `dcc-compute-texture`: deterministic CPU periodic scalar fields, editable PBR material
-  recipes (`stone_joint_v1`, `brushed_finish_v1`), wrapped tangent-space normals (`+Y`/`-Y`),
-  separate recipe/payload SHA-256 digests, and glTF 2.0 core height diagnostics.
-- `dcc-compute`: feature-selective CLI and read-only MCP stdio tools calling the
-  same reference kernels. No source geometry repair, implicit host access, or
-  production collision/physics certification is claimed.
-- `dcc-compute-mesh-c`: an experimental versioned C ABI slice for read-only mesh
-  inspection. C++, Python `ctypes`, and Node.js examples call the same JSON
-  contract without copying the geometry algorithm. See
-  [platform-neutral interoperability](docs/interoperability.md).
-
-From the repository root, with an installed Rust toolchain (CI pins `1.98.1`):
+## Start here
 
 ```sh
-cargo test --workspace --locked
-cargo run --locked -p dcc-compute-cli -- mesh inspect examples/mesh/static-crossing.json
-cargo run --locked -p dcc-compute-cli -- mesh inspect examples/mesh/topology-broadphase.json
-cargo run --locked -p dcc-compute-cli -- mesh swept examples/mesh/swept-reentry.json
-cargo run --locked -p dcc-compute-cli -- mesh contact examples/mesh/contact-static-vf.json
-cargo run --locked -p dcc-compute-cli -- mesh contact examples/mesh/contact-swept-vf.json
-cargo run --locked -p dcc-compute-cli -- particles neighbors examples/particles/neighbor-query.json
+vx cargo run --locked -p dcc-compute-cli -- capabilities
+vx cargo run --locked -p dcc-compute-cli -- mesh distance examples/mesh/distance.json
+vx cargo run --locked -p dcc-compute-cli --all-features -- render compare examples/render/compare.json
 ```
 
-The [agent cookbook](docs/agent-cookbook.md) includes calibrated synthetic
-reference-projection and surface-correspondence inputs, success/refusal checks
-for the implemented operations,
-profile-specific builds, MCP discovery and an extension recipe. It requires no
-external account or user asset. `dcc-compute mcp-serve` is a stdio child process,
-not a network server. Only compiled capabilities are advertised. There is no
-standalone `--help` or `--version` command at this revision; invoking without a
-valid operation returns the JSON usage error (see the cookbook).
+The distance example follows a folded strip. The far end is 1 cm away in
+space and 4.01 m away along its edges. It stays outside the 1.2 m selection.
+The [cookbook](docs/agent-cookbook.md) checks every compiled operation
+against a real CLI and stdio MCP child. No account or user asset is needed.
 
-Run `dcc-compute capabilities` to list the operations and request schemas
-compiled into the current binary. Use `-` for JSON on stdin. The
-[shared client guide](bindings/README.md) covers Rust, C, C++17, Python
-and Node.js. CLI and MCP use the same handlers. The material preset helper
-is available via CLI/ABI only. A no-default-features build exposes no kernels.
+| Goal | Entry point |
+| --- | --- |
+| Find an algorithm and its limits | [Capability map by issue](docs/capabilities.md) |
+| Call from Rust, C, C++, Python or Node.js | [Client examples](bindings/README.md) and [ABI](docs/interoperability.md) |
+| Deploy selected features and clients | [Build, relocate and verify](docs/deploy.md) |
+| Add an independent extension | [Trusted stdio example](examples/extensions/README.md) |
+| Author a native host graph | [Node ports and Blender Geometry Nodes](docs/node-ports.md) |
+| Extend a core operation | [Architecture](docs/integration-architecture.md) and [conformance](docs/agent-cookbook.md#add-a-kernel) |
 
-See [mesh](docs/mesh-contract.md), [particles](docs/particle-contract.md),
-[texture](docs/texture-contract.md) and [integration](docs/integration-architecture.md).
-Native node integration and distribution remain tracked in [#2](https://github.com/dcc-mcp/dcc-compute/issues/2).
-The existing Core mesh-ops [#3161](https://github.com/dcc-mcp/dcc-mcp-core/issues/3161)
-remains a separate host-integration gate.
+## Profiles
 
-The opt-in static broad-phase reference benchmark compares identical precomputed
-AABBs and requires exact candidate-set equality:
+The default CLI has `mesh`, `particles` and `texture`. The mesh feature
+also provides geometry-based rig, strand and scatter operations. Texture
+includes material semantics. Add `scene`, `motion`, `render` and `media`
+as needed. Use `--no-default-features` for an empty registry or add
+`--features mesh` for a geometry-only build. A media plan requires a
+separate provider to execute. No transport loads host plugins automatically.
+
+Use `dcc-compute mcp-serve` for read-only stdio calls. Operations that have
+no advertised tool, such as `texture preset`, remain available by CLI and
+ABI. The older `dcc-compute-mesh-c` inspection library still has its own
+header, symbols and release rules. Integration with the
+[Core host adapter](https://github.com/dcc-mcp/dcc-mcp-core/issues/3161)
+has a separate verification process.
+
+## Development
 
 ```sh
-cargo test --release -p dcc-compute-mesh spatial_benchmark -- --ignored --nocapture
+vx cargo fmt --all -- --check
+vx cargo test --workspace --locked
+vx cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 ```
 
-This is a synthetic index microbenchmark, not end-to-end DCC or simulation speed.
-License: MIT.
+The [mesh](docs/mesh-contract.md), [particle](docs/particle-contract.md)
+and [texture](docs/texture-contract.md) contracts document numerical
+conventions and baseline fixtures. An opt-in static broad-phase benchmark
+checks exact equality on precomputed AABB candidate sets.
+
+```sh
+vx cargo test --release -p dcc-compute-mesh spatial_benchmark -- --ignored --nocapture
+```
+
+[MIT license](LICENSE)

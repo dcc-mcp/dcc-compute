@@ -177,57 +177,32 @@ Build time excludes generating the input. Query time includes result allocation.
 These are individual measurements on sparse plane triangles before enabling
 the optional UV payload. Re-measure with the target attributes and topology.
 
-## Library-only kernels
+## Additional mesh operations
 
-`spatial::sweep_pairs` exposes explicit AABBs/padding for native Rust callers.
-`xpbd::step_xpbd(&[XpbdParticle], &[XpbdConstraint], &XpbdConfig, gravity_m_s2)`
-returns owned updated states and diagnostics (`XpbdStepReport`), never edits
-host geometry. The implemented constraint primitives are bilateral distance
-and unilateral plane non-penetration, with stable string particle IDs, source
-unit, time step, bounded substeps/iterations/evaluations, maximum residual
-penetration and kinetic energy. Inspect the receipt before applying output to
-a revision; a budget failure is not a partially approved update. No XPBD CLI
-or MCP command, general cloth/rig solver, mesh contact response or host cache
-writer is implemented. Use `cargo test --locked -p dcc-compute-mesh xpbd` for
-native library tests.
+Rust callers can pass explicit AABBs to `spatial::sweep_pairs` or run
+`xpbd::step_xpbd` on owned states. The [XPBD operation](xpbd-step.md)
+also exposes bounded distance and plane constraints through CLI, ABI and
+MCP. Its diagnostics describe a single step. Inspect the residual,
+energy and evaluation budget before writing updated state.
+
+See [scene bounds](scene-bounds.md), [reference contours](reference-contour.md),
+[editable sweeps](curve-sweep.md), [intrinsic distance](distance.md),
+[LOD](decimate.md) and [local remeshing](remesh.md). The same mesh
+feature provides [rig weights](rig-bind.md), [rooted strands](strand.md)
+and [surface scatter](scatter.md).
 
 ## Integration boundary
 
-Run `dcc-compute mcp-serve` as a standard stdio MCP child. The same binary
-advertises six mesh tools only when built with the `mesh` feature; their input schemas are the versioned Draft
-2020-12 JSON files under `crates/dcc-compute-cli/schemas/`:
+Use `dcc-compute capabilities` for the compiled schemas, examples and tool
+names. The [cookbook](agent-cookbook.md) tests real stdio discovery and
+positive and negative payloads. The [ABI](interoperability.md) and
+[graph ports](node-ports.md) call the same registered functions.
 
-- `compute_mesh_ops__inspect_quality`: inline Snapshot -> report.
-- `compute_mesh_ops__inspect_swept_primitives`: inline SweepRequest -> report.
-- `compute_mesh_ops__query_contacts`: inline ContactRequest -> report.
-- `compute_mesh_ops__project_reference`: inline ReferenceProjectionInput -> report.
-- `compute_mesh_ops__query_scene_bounds`: inline SceneBoundsRequest -> report.
-- `compute_mesh_ops__query_surface_correspondence`: inline CorrespondenceRequest -> report.
+Host adapters own selection, evaluated topology, world transforms and
+normal conversion. Match the revision and stable IDs before any scene
+change. The [Core host adapter](https://github.com/dcc-mcp/dcc-mcp-core/issues/3161)
+has separate integration checks.
 
-The default profile also advertises the [particle neighbor tool](particle-contract.md). See the [cookbook](agent-cookbook.md) for the full discovery matrix.
-
-The server uses the [MCP stdio lifecycle](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle) and supports 2025-11-25,
-2025-06-18, 2025-03-26 and 2024-11-05; a client requesting another version
-receives the highest supported version and must decide whether to disconnect.
-Send `notifications/initialized` before normal tools calls. Stable tools/list
-is one page. The server returns the exact CLI JSON as text, also as
-structuredContent on 2025-11-25 and 2025-06-18. A typed invalid/unsupported
-input is a tool error; a finding about valid input is not a transport error.
-One newline-delimited UTF-8 frame may be at most 4 MiB. No arbitrary filename,
-URI, host query, write, network listener, persistent session manager or
-untrusted plugin loading is exposed. Stdio exits on EOF; no task/async
-capability is advertised.
-
-The gateway's existing mesh-ops selection and snapshot/readback remains the
-target integration point (not a separate scene registry). These independent
-compute tools do not claim registration as live DCC adapter tools yet.
-Host adapters must resolve selection, evaluate topology and world transforms, transform corner normals
-correctly, and verify source revision and stable IDs before calling the shared
-library. Future stable C ABI/DLL must define supported ABI versions, ownership,
-buffer lengths, allocation/free and error boundaries; no Rust ABI is promised.
-Real Blender/Maya roundtrip, stable-ID save/reopen and robust
-large/near-degenerate geometry oracle validation remain separate gates.
-
-Research grounding: [Tight Inclusion (2021)](https://continuous-collision-detection.github.io/tight_inclusion/)
-for continuous-collision validation; this implementation is original reference
-geometry, not the published interval-predicate implementation.
+[Tight Inclusion (2021)](https://continuous-collision-detection.github.io/tight_inclusion/)
+provides background for continuous collision validation. This workspace
+uses its own reference geometry implementation.

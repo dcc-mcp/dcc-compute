@@ -12,10 +12,11 @@ MCP tool: `compute_particle_ops__inspect_neighbors`, inline snapshot only. Reque
 
 Tests: `cargo test --workspace --locked`; generated positive/negative fixtures cover original IDs, distinct coincident points, exact radius, distant sparse points, 3D jitter and input permutation, CSR vs on-demand rows, independent brute force, budget/invalid input refusal, and direct SDK/CLI/actual MCP stdio parity. Optional `cargo run --release --locked -p dcc-compute-particles --example neighbor_bench -- csr 100000 local.rows` or `stream` uses deterministic synthetic f64 points and emits a verification row file. These are index microbenchmarks only, not fluid simulation, rendering, or native DCC throughput. No published optimization claims are based on different backends/machines.
 
-## Library-only WCSPH and checkpoints
+## WCSPH and checkpoints
 
 The native `sph` module adds an experimental WCSPH density/pressure and
-symplectic Euler reference, not a transported operation. Construct
+symplectic Euler reference. The [dynamics operation](dynamics.md) makes a
+bounded profile available to the CLI, MCP and ABI. Construct
 `SphState::new(particles, velocities_m_s, &SphParams)`, optionally select
 `DensityEstimationMode::Continuity` (default is `Baseline`), then call
 `state.evaluate(&params, bounds, NeighborStorageMode::Stream)` or
@@ -35,13 +36,12 @@ unit metadata; explicit `write_to_path` / `read_from_path` belong only to the
 library caller, not MCP. Parsing is bounded at 10,000,000 particle rows.
 Checkpoint identity, files and output ownership remain the caller's; no
 implicit host cache authoring or application. Use `cargo test --locked -p
-dcc-compute-particles --test sph` for the native tests. SPH, its benchmark
-example and checkpoint APIs are not new CLI `particles` subcommands or MCP
-tools. No production physics claim or native DCC integration is made.
+dcc-compute-particles --test sph` for the native tests. Checkpoint file access remains caller-owned.
 
-The bounded neighbor CLI/MCP discovery and successful/negative fixture calls
-are in the [agent cookbook](agent-cookbook.md). Only the `particles` feature
-exposes the neighbor transport operation; there is no hidden fallback.
+The [agent cookbook](agent-cookbook.md) exercises both operations.
+Compile the `particles` feature for `neighbors` and `dynamics`. Choose
+the Rust API for larger batches or arbitrary checkpoint management.
+A valid diagnostic can contain a failed boundary-density gate.
 
 ## Synthetic index-only benchmark (measured reference)
 
