@@ -23,7 +23,7 @@ against a real CLI and stdio MCP child. No account or user asset is needed.
 | --- | --- |
 | Find an algorithm and its limits | [Capability map by issue](docs/capabilities.md) |
 | Call from Rust, C, C++, Python or Node.js | [Client examples](bindings/README.md) and [ABI](docs/interoperability.md) |
-| Deploy selected features and clients | [Build, relocate and verify](docs/deploy.md) |
+| Deploy selected features and clients | [Build, relocate and verify](docs/deploy.md) or [export offline Rust sources](docs/deploy.md#offline-rust-source-kit) |
 | Add an independent extension | [Trusted stdio example](examples/extensions/README.md) |
 | Author a native host graph | [Node ports and Blender Geometry Nodes](docs/node-ports.md) |
 | Extend a core operation | [Architecture](docs/integration-architecture.md) and [conformance](docs/agent-cookbook.md#add-a-kernel) |

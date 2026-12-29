@@ -67,6 +67,49 @@ under `crates/` and pin the repository revision. The crates are unpublished.
 vx cargo run --locked -p dcc-compute-cli --no-default-features --features mesh --example typed-distance
 ```
 
+## Offline Rust source kit
+
+Use [the source builder](../bindings/source_kit.py) to export the
+**committed HEAD** without any worktree edits, user files or compiled
+binaries. The builder requires Git, Python and Cargo on PATH, with the
+locked dependencies already in Cargo's local cache. On a connected build
+machine, fetch the dependencies first if needed.
+
+```sh
+vx cargo fetch --locked
+vx python bindings/source_kit.py target/dcc-compute-source.zip
+vx python bindings/tests/source_contract.py
+```
+
+Supply a new destination. The archive contains the workspace, tests,
+examples, bindings, documentation, license and Cargo's versioned vendor
+directories. It records the source revision, dependency license paths
+and file hashes in `source-kit.json`. Check the **archive digest** against
+a trusted build record before extracting. The internal file list checks
+integrity relative to that manifest. It cannot authenticate a release.
+
+Unpack on the target machine and change into the extracted
+`dcc-compute` directory. Keep its `.cargo/config.toml` and `vendor`
+together. Install Rust and the native linker separately. The extracted
+workspace can run the following commands with an empty Cargo cache.
+
+```sh
+cargo run --frozen -p dcc-compute-cli --no-default-features --features mesh --example typed-distance
+cargo build --frozen --release -p dcc-compute-cli --all-features
+```
+
+Cargo looks for local configuration from the current working directory.
+An application outside this tree that consumes a path dependency must
+select the same vendor configuration or manage its own dependency source.
+Always recompile the native library for the target operating system,
+architecture and selected features.
+
+A single ZIP was extracted on Windows x64 and in a Linux x86-64 container
+with networking disabled. Both used empty Cargo homes, ran the typed mesh
+example, built the full CLI and checked the compiled operation examples
+and MCP responses. The mesh example's normal dependency tree contained
+only the mesh and CLI workspace crates plus their registry dependencies.
+
 ## Local measurements
 
 Historical measurements at the 29-operation baseline. Two clean Windows x64 release target directories with a warm dependency
