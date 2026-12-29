@@ -8,6 +8,7 @@
 use crate::{cross, dot, finite, len, sub, Unit, V};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+pub mod contour;
 
 /// Camera calibration and projection parameters (pinhole model).
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -185,6 +186,8 @@ pub struct ReferenceProjectionReport {
     pub provenance: Option<String>,
     pub uncertainty: Vec<UncertaintyEntry>,
     pub read_only: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub contour: Option<contour::ContourReport>,
 }
 
 /// Maximum allowed pixel count (`width * height`) for projection buffers to bound memory use.
@@ -202,11 +205,15 @@ fn rasterize_mask(spec: &MaskSpec, width: u32, height: u32) -> Result<Vec<bool>,
     let mut out = vec![false; total];
     match spec {
         MaskSpec::Bboxes { boxes } => {
+            let mut remaining = MAX_IMAGE_PIXELS * 4;
             for b in boxes {
                 let [x0, y0, x1, y1] = *b;
                 if x0 > x1 || y0 > y1 || x1 > width || y1 > height {
                     return Err("mask bbox out of image bounds".into());
                 }
+                remaining = remaining
+                    .checked_sub((x1 - x0) as usize * (y1 - y0) as usize)
+                    .ok_or("mask work budget exceeded")?;
                 for y in y0..y1 {
                     let row = y as usize * width as usize;
                     for x in x0..x1 {
@@ -284,6 +291,22 @@ fn edge_fn(a: [f64; 2], b: [f64; 2], p: [f64; 2]) -> f64 {
 pub fn project_reference(
     input: ReferenceProjectionInput,
 ) -> Result<ReferenceProjectionReport, String> {
+    project(input, false)
+}
+
+pub fn project_contours(
+    input: ReferenceProjectionInput,
+) -> Result<ReferenceProjectionReport, String> {
+    if u64::from(input.image_width) * u64::from(input.image_height) > 262144 {
+        return Err("contour image exceeds pixel budget".into());
+    }
+    project(input, true)
+}
+
+fn project(
+    mut input: ReferenceProjectionInput,
+    include_contour: bool,
+) -> Result<ReferenceProjectionReport, String> {
     if input.schema_version != 1 || input.revision.is_empty() {
         return Err("schema_version must be 1 and revision must be non-empty".into());
     }
@@ -311,7 +334,7 @@ pub fn project_reference(
     };
 
     let mut uncertainty = Vec::new();
-    let mut assumptions = input.assumptions;
+    let mut assumptions = std::mem::take(&mut input.assumptions);
     assumptions.push("read_only_calibrated_pinhole_projection".into());
     assumptions.push("appearance_and_texture_changes_excluded_from_geometry_iou".into());
 
@@ -371,6 +394,7 @@ pub fn project_reference(
             provenance: input.provenance,
             uncertainty,
             read_only: true,
+            contour: None,
         });
     };
 
@@ -413,7 +437,11 @@ pub fn project_reference(
     let mut backfacing_faces_skipped = 0usize;
 
     let mut seen_fids = BTreeSet::new();
+    let mut work = 128_000_000_u64;
     for f in &input.candidate_faces {
+        if include_contour && f.object_id.trim().is_empty() {
+            return Err("missing contour object identity".into());
+        }
         if f.face_id.is_empty() || !seen_fids.insert(f.face_id.as_str()) {
             return Err("missing or duplicate candidate face_id".into());
         }
@@ -441,10 +469,16 @@ pub fn project_reference(
             project_point(cam, f.vertices[1]),
             project_point(cam, f.vertices[2]),
         ) else {
+            if include_contour {
+                return Err("unprojectable triangle in contour request".into());
+            }
             continue;
         };
 
         let area = edge_fn(p0, p1, p2);
+        if !area.is_finite() {
+            return Err("unrepresentable projected area".into());
+        }
         if area.abs() <= 1e-12 {
             continue;
         }
@@ -462,6 +496,11 @@ pub fn project_reference(
             .ceil()
             .min(input.image_height as f64) as u32;
 
+        work = work
+            .checked_sub(
+                u64::from(max_x.saturating_sub(min_x)) * u64::from(max_y.saturating_sub(min_y)),
+            )
+            .ok_or("projection work budget exceeded")?;
         for y in min_y..max_y {
             let py = y as f64 + 0.5;
             for x in min_x..max_x {
@@ -476,7 +515,10 @@ pub fn project_reference(
                     }
                     let z = 1.0 / inv_z;
                     let idx = y as usize * input.image_width as usize + x as usize;
-                    if z < depth_buf[idx] {
+                    if z < depth_buf[idx]
+                        || (z == depth_buf[idx]
+                            && face_buf[idx].is_some_and(|id| f.face_id.as_str() < id))
+                    {
                         depth_buf[idx] = z;
                         face_buf[idx] = Some(f.face_id.as_str());
                     }
@@ -645,6 +687,13 @@ pub fn project_reference(
         "No appearance difference detected.".into()
     };
 
+    let contour = if include_contour && !calibration_mismatch {
+        Some(contour::evaluate(
+            &input, &ref_mask, &occluded, &face_buf, &depth_buf,
+        )?)
+    } else {
+        None
+    };
     Ok(ReferenceProjectionReport {
         schema_version: 1,
         revision: input.revision,
@@ -679,6 +728,7 @@ pub fn project_reference(
         provenance: input.provenance,
         uncertainty,
         read_only: true,
+        contour,
     })
 }
 

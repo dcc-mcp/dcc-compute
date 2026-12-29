@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "revision": "panel-v1",
+  "unit": "centimeters",
+  "image_width": 16,
+  "image_height": 16,
+  "camera": {
+    "focal_px": [100, 100],
+    "principal_px": [8, 8],
+    "position": [8, 8, -100],
+    "right": [1, 0, 0],
+    "up": [0, -1, 0],
+    "forward": [0, 0, 1],
+    "calibration_id": "fixture-1"
+  },
+  "camera_calibrated": true,
+  "expected_calibration_id": "fixture-1",
+  "scale_known": true,
+  "reference_mask": {
+    "kind": "bboxes",
+    "boxes": [
+      [4, 4, 12, 12]
+    ]
+  },
+  "candidate_faces": [
+    {
+      "object_id": "panel",
+      "face_id": "A",
+      "vertices": [
+        [4, 4, 0],
+        [14, 12, 0],
+        [14, 4, 0]
+      ]
+    },
+    {
+      "object_id": "panel",
+      "face_id": "B",
+      "vertices": [
+        [4, 4, 0],
+        [4, 12, 0],
+        [14, 12, 0]
+      ]
+    }
+  ],
+  "provenance": "analytic 16px control"
+}
