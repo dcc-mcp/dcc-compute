@@ -81,6 +81,21 @@ fn analytic_patch_and_unwrapped_unit_cylinder() {
                 .enumerate()
                 .map(|(i, v)| (v.heat_m.unwrap() - (i / 2) as f64 / n as f64).abs())
                 .fold(0., f64::max);
+            for heat in [false, true] {
+                let mut abs = vec![];
+                let mut rel = vec![];
+                for (i, v) in r.vertices.iter().enumerate().skip(2) {
+                    let exact = (i / 2) as f64 / n as f64;
+                    let observed = if heat { v.heat_m } else { v.distance_m }.unwrap();
+                    abs.push((exact - observed).abs());
+                    rel.push((exact - observed).abs() / exact);
+                }
+                print_metrics(
+                    &format!("cylinder={bent} divisions={n} heat={heat}"),
+                    &mut abs,
+                    &mut rel,
+                );
+            }
             assert!(heat_max < 0.1, "{heat_max}");
             if bent {
                 assert!(max < previous);
@@ -161,16 +176,11 @@ fn spherical_distance_errors_against_polar_angle() {
                 errors.push((target - d).abs());
                 relative.push((target - d).abs() / target);
             }
-            for values in [&mut errors, &mut relative] {
-                values.sort_by(f64::total_cmp);
-                let n = values.len();
-                println!(
-                    "levels={levels} heat={heat} p50={} p95={} max={}",
-                    values[n / 2 - 1],
-                    values[(95 * n).div_ceil(100) - 1],
-                    values[n - 1]
-                );
-            }
+            print_metrics(
+                &format!("levels={levels} heat={heat}"),
+                &mut errors,
+                &mut relative,
+            );
             let max = *errors.last().unwrap();
             assert!(max < 0.12);
             if !heat {
@@ -179,4 +189,115 @@ fn spherical_distance_errors_against_polar_angle() {
             }
         }
     }
+}
+
+#[test]
+fn extremely_thin_triangle_cannot_claim_spurious_convergence() {
+    let mut q = fixture();
+    q.compare_heat = true;
+    q.object.vertices.truncate(3);
+    q.object.vertices[1].position = [1., 0., 0.];
+    q.object.vertices[2].position = [1., 1e-8, 0.];
+    q.object.faces.truncate(1);
+    q.object.faces[0].vertices = [0, 1, 2];
+    let failure = distances(q.clone()).unwrap_err();
+    assert!(failure.contains("residual"), "{failure}");
+    q.compare_heat = false;
+    assert_eq!(distances(q).unwrap().reachable, 3);
+}
+
+fn square(width: usize) -> Request {
+    let mut q = fixture();
+    q.compare_heat = true;
+    q.sources = vec!["0".into()];
+    q.object.vertices.clear();
+    q.object.faces.clear();
+    for y in 0..width {
+        for x in 0..width {
+            let v = y * width + x;
+            q.object.vertices.push(Vertex {
+                id: v.to_string(),
+                position: [x as f64, y as f64, 0.],
+            });
+            if y != 0 && x != 0 {
+                let a = v - width - 1;
+                for triangle in [[a, a + 1, a + width], [a + 1, v, a + width]] {
+                    q.object.faces.push(Face {
+                        id: q.object.faces.len().to_string(),
+                        component_id: None,
+                        corner_normals: None,
+                        vertices: triangle,
+                    })
+                }
+            }
+        }
+    }
+    q
+}
+
+#[test]
+fn diffusion_reaches_the_far_side_of_a_patch_before_normalization() {
+    for n in [20, 24, 30] {
+        let report = distances(square(n)).unwrap();
+        let d = report.heat.unwrap();
+        assert!(d.diffusion_relative_residual <= 1e-10);
+        assert!(d.poisson_relative_residual <= 1e-10);
+        let corner = &report.vertices[n * n - 1];
+        let exact = (n - 1) as f64 * 2_f64.sqrt();
+        let heat = corner.heat_m.unwrap();
+        println!("square={n} heat={heat:.6} exact={exact:.6} diagnostics={d:?}");
+        assert!((heat / exact - 1.).abs() < 0.05);
+        assert_eq!(corner.distance_m.unwrap(), 2. * (n - 1) as f64);
+    }
+}
+
+fn print_metrics(label: &str, absolute: &mut [f64], relative: &mut [f64]) {
+    for (kind, values) in [("absolute_m", absolute), ("relative", relative)] {
+        values.sort_by(f64::total_cmp);
+        let n = values.len();
+        println!(
+            "{label} {kind} p50={} p95={} max={}",
+            values[n.div_ceil(2) - 1],
+            values[(95 * n).div_ceil(100) - 1],
+            values[n - 1]
+        );
+    }
+}
+
+fn profile_source_updates(heat: bool) {
+    use std::time::Instant;
+    let mut grid = square(30);
+    grid.compare_heat = heat;
+    let mut samples = Vec::new();
+    for i in 0..=30 {
+        let mut request = grid.clone();
+        request.sources = vec![((i * 7 % 30) * 30).to_string()];
+        let now = Instant::now();
+        let report = distances(request).unwrap();
+        let elapsed = now.elapsed().as_secs_f64() * 1000.;
+        assert_eq!(report.reachable, 900);
+        assert_eq!(report.heat.is_some(), heat);
+        if i == 0 {
+            println!("heat={heat} first_ms={elapsed:.4}");
+        } else {
+            samples.push(elapsed);
+        }
+    }
+    samples.sort_by(f64::total_cmp);
+    println!(
+        "heat={heat} p50_ms={:.4} p95_ms={:.4}",
+        samples[14], samples[28]
+    );
+}
+
+#[test]
+#[ignore = "release profile in a separate process"]
+fn edge_update_profile() {
+    profile_source_updates(false);
+}
+
+#[test]
+#[ignore = "release profile in a separate process"]
+fn heat_update_profile() {
+    profile_source_updates(true);
 }

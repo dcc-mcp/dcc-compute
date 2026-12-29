@@ -16,10 +16,22 @@ incident faces to a named component. With no barriers or filters, request
 The bounded implementation uses lumped linear triangle FEM, squared mean
 edge length as time, normalized negative gradients and a seed-pinned
 Poisson solve. Both systems use Jacobi-preconditioned conjugate gradients
-with a 512 iteration cap and 1e-10 relative residual target. Missing
-gradients and solver failures refuse the comparison. Negative estimates
-are counted, not silently clamped. Heat is limited to 8,192 vertices and
-16,384 triangles. Neither field certifies exact polyhedral distance.
+with a 512 iteration cap. For both systems the reported relative residual
+is recomputed as `||b - Ax||₂ / ||b||₂` on free rows and must be at most
+1e-10. A zero right-hand side has the exact zero solution. Diffusion also
+requires each reached row to have positive scale `|b_i| + A_ii |x_i|`
+and residual at most 1e-8 times that scale before gradient normalization.
+This extra check prevents a small global residual from hiding a cold,
+unresolved region. Missing gradients, ill-conditioning and solver failures
+refuse the comparison. A caller may request edge paths alone. Negative
+estimates remain visible. Heat is limited to 8,192 vertices and 16,384
+triangles. Neither field certifies exact polyhedral distance.
+
+On unit-spaced 20×20, 24×24 and 30×30 planar grids with a single
+corner seed and a fixed diagonal, the opposite-corner heat estimates
+were 27.576, 33.335 and 41.952 m. The Euclidean references are 26.870,
+32.527 and 41.012 m. These are fixture errors, separate from the linear
+solver residuals.
 
 The unit hemisphere test excludes the pole from relative errors. Maximum
 absolute errors in metres decreased under polar refinement as follows.
@@ -45,6 +57,26 @@ Rust callers use `dcc_compute_mesh::distance::distances`. The corresponding MCP 
 Use the same domain, command and payload with the [language clients](../bindings/README.md).
 Changing `schema_version` to 99 must fail. The shared fixture test checks
 positive and negative dispatch and feature exclusion.
+
+## Repeated source edits
+
+Run each test in a fresh release process. Both tests use the same
+900-vertex grid and 30 left-boundary source changes. Time covers mesh
+validation, setup, solving and report creation on each call. The input
+clone is outside the timer. There is no retained matrix or factorization.
+
+```sh
+vx cargo test -p dcc-compute-mesh --locked --release --test distance edge_update_profile -- --ignored --nocapture
+vx cargo test -p dcc-compute-mesh --locked --release --test distance heat_update_profile -- --ignored --nocapture
+```
+
+One Windows x64 run observed these results including the test process
+in peak working set. The first call is excluded from the percentiles.
+
+| Request | First ms | P50 ms | P95 ms | Peak bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Edge paths | 1.872 | 1.662 | 2.538 | 14,352,384 |
+| Edge paths with heat | 4.496 | 4.231 | 6.042 | 14,757,888 |
 
 ## Measurement
 

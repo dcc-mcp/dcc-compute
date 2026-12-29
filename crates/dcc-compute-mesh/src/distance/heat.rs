@@ -31,6 +31,28 @@ impl Element {
 fn inner(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
+const RELATIVE_LIMIT: f64 = 1e-10;
+const LOCAL_DIFFUSION_LIMIT: f64 = 1e-8;
+
+fn apply(elements: &[Element], mass: &[f64], scale: f64, x: &[f64], out: &mut [f64]) {
+    for i in 0..out.len() {
+        out[i] = x[i] * mass[i];
+    }
+    for f in elements {
+        f.scatter(mul(f.gradient_of(x), scale), out)
+    }
+}
+
+// A small global norm can hide an unresolved diffusion front: the
+// temperature decays exponentially with distance, and normalization
+// would amplify even tiny local errors into a unit-length vector.
+fn diffusion_resolved(b: &[f64], ax: &[f64], diag: &[f64], x: &[f64], free: &[bool]) -> bool {
+    (0..b.len()).filter(|&i| free[i]).all(|i| {
+        let size = b[i].abs() + diag[i] * x[i].abs();
+        size.is_finite() && size > 0. && (b[i] - ax[i]).abs() <= LOCAL_DIFFUSION_LIMIT * size
+    })
+}
+
 fn cg(
     elements: &[Element],
     mass: &[f64],
@@ -56,20 +78,20 @@ fn cg(
     }
     let mut x = vec![0.; n];
     let norm = inner(&rhs, &rhs);
-    if norm == 0. {
+    if rhs.iter().all(|&value| value == 0.) {
         return Ok((x, 0, 0.));
     }
+    if !norm.is_finite() || norm == 0. {
+        return Err("heat residual is outside the supported numeric range".into());
+    }
+    let b = rhs.clone();
+    let diffusion = mass.iter().any(|&m| m > 0.);
     let mut z: Vec<_> = rhs.iter().zip(&diag).map(|(q, d)| q / d).collect();
     let mut p = z.clone();
     let mut weighted = inner(&rhs, &z);
     let mut ap = vec![0.; n];
     for iteration in 1..=512 {
-        for i in 0..n {
-            ap[i] = p[i] * mass[i]
-        }
-        for f in elements {
-            f.scatter(mul(f.gradient_of(&p), scale), &mut ap)
-        }
+        apply(elements, mass, scale, &p, &mut ap);
         let denominator = inner(&p, &ap);
         if !denominator.is_finite() || denominator <= 0. {
             return Err("unstable heat system".into());
@@ -84,8 +106,23 @@ fn cg(
             z[i] = rhs[i] / diag[i];
         }
         let relative = (inner(&rhs, &rhs) / norm).sqrt();
-        if relative <= 1e-10 && x.iter().all(|v| v.is_finite()) {
-            return Ok((x, iteration, relative));
+        if relative <= RELATIVE_LIMIT && x.iter().all(|v| v.is_finite()) {
+            // Reapply A to the candidate. Pinned rows carry reaction forces
+            // and do not participate in the reduced system's residual.
+            apply(elements, mass, scale, &x, &mut ap);
+            let squared: f64 = (0..n)
+                .filter(|&i| free[i])
+                .map(|i| (b[i] - ap[i]).powi(2))
+                .sum();
+            let verified = (squared / norm).sqrt();
+            if !verified.is_finite() || verified > RELATIVE_LIMIT {
+                return Err(format!(
+                    "recomputed heat residual {verified:e} exceeds {RELATIVE_LIMIT:e}"
+                ));
+            }
+            if !diffusion || diffusion_resolved(&b, &ap, &diag, &x, free) {
+                return Ok((x, iteration, verified));
+            }
         }
         let next = inner(&rhs, &z);
         for i in 0..n {
@@ -141,12 +178,12 @@ pub(super) fn solve(
     let mut rhs = vec![0.; n];
     for f in &elements {
         let g = f.gradient_of(&temperature);
-        let mag = len(g);
-        if mag == 0. && !f.indices.iter().all(|&i| seeds[i]) {
+        let mag = g[0].hypot(g[1]).hypot(g[2]);
+        if !mag.is_finite() || (mag == 0. && !f.indices.iter().all(|&i| seeds[i])) {
             return Err("unresolved heat gradient, use edge paths or smaller patches".into());
         }
         if mag > 0. {
-            f.scatter(mul(g, -1. / mag), &mut rhs)
+            f.scatter(g.map(|x| -x / mag), &mut rhs)
         }
     }
     let free: Vec<_> = (0..n).map(|i| reached[i] && !seeds[i]).collect();
