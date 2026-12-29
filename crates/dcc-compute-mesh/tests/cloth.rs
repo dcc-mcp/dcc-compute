@@ -301,3 +301,80 @@ fn rigid_rest_and_an_equivalent_rotated_material_chart() {
         near(*x, *y, 1e-10)
     }
 }
+
+#[test]
+fn stepping_uses_same_degeneracy_threshold_as_topology() {
+    let mut q = one();
+    q.state.vertices[0].position_m = [0., 0., 0.];
+    q.state.vertices[1].position_m = [1., 0., 0.];
+    q.state.vertices[2].position_m = [-1., 5e-12, 0.];
+    q.state.vertices[2].velocity_m_s = [0., -1.5e-9, 0.];
+    q.motion.dt_s = 0.001;
+    q.motion.steps = 1;
+    q.motion.gravity_m_s2 = [0.; 3];
+    q.motion.attachments = q
+        .state
+        .vertices
+        .iter()
+        .map(|v| Attachment {
+            id: format!("pin-{}", v.id),
+            vertex_id: v.id.clone(),
+            target_m: v.position_m,
+            velocity_m_s: v.velocity_m_s,
+            spring_n_m: None,
+        })
+        .collect();
+    // Third edge length is 2 m, so doubled area threshold is 4e-12.
+    // Stepping from height 5e-12 to ~3.5e-12 must be rejected just like Topology::new.
+    assert!(simulate(q).is_err());
+}
+
+#[test]
+fn plane_gap_normalizes_near_unit_normal_like_xpbd() {
+    let mut q = one();
+    q.state.vertices[0].position_m = [0., 0., 10.001];
+    q.state.vertices[1].position_m = [1., 0., 10.001];
+    q.state.vertices[2].position_m = [0., 1., 10.001];
+    q.faces[0].chart_m = [[0., 0.], [1., 0.], [0., 1.]];
+    q.motion.dt_s = 0.001;
+    q.motion.steps = 1;
+    q.motion.damping_per_s = 0.;
+    q.motion.gravity_m_s2 = [0., 0., -2000.];
+    q.motion.max_kinetic_j = 1000.;
+    q.motion.max_penetration_m = 1e-10;
+    q.motion.plane = Some(Plane {
+        id: "thick-floor".into(),
+        point_m: [0., 0., 0.],
+        normal: [0., 0., 0.999_999_999_5],
+        velocity_m_s: [0.; 3],
+        thickness_m: 10.,
+    });
+    let first = simulate(q.clone()).unwrap();
+    assert_eq!(first.samples[0].contact_count, 3);
+    q.state = first.state;
+    // Resuming with the normalized-plane contact state must pass overlap validation.
+    let second = simulate(q).unwrap();
+    assert_eq!(second.samples[0].contact_count, 3);
+
+    // Also verify the opposite side (>1 normal length) still counts contacts.
+    let mut q_over = one();
+    q_over.state.vertices[0].position_m = [0., 0., 10.001];
+    q_over.state.vertices[1].position_m = [1., 0., 10.001];
+    q_over.state.vertices[2].position_m = [0., 1., 10.001];
+    q_over.faces[0].chart_m = [[0., 0.], [1., 0.], [0., 1.]];
+    q_over.motion.dt_s = 0.001;
+    q_over.motion.steps = 1;
+    q_over.motion.damping_per_s = 0.;
+    q_over.motion.gravity_m_s2 = [0., 0., -2000.];
+    q_over.motion.max_kinetic_j = 1000.;
+    q_over.motion.max_penetration_m = 1e-10;
+    q_over.motion.plane = Some(Plane {
+        id: "thick-floor".into(),
+        point_m: [0., 0., 0.],
+        normal: [0., 0., 1.000_000_000_5],
+        velocity_m_s: [0.; 3],
+        thickness_m: 10.,
+    });
+    let over = simulate(q_over).unwrap();
+    assert_eq!(over.samples[0].contact_count, 3);
+}

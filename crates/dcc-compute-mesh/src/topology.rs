@@ -9,6 +9,12 @@ pub(crate) fn edge(a: usize, b: usize) -> Edge {
 pub(crate) fn id(s: &str) -> bool {
     !s.trim().is_empty() && s.len() <= 256
 }
+pub(crate) fn is_degenerate_triangle(a: V, b: V, c: V) -> bool {
+    let u = sub(b, a);
+    let v = sub(c, a);
+    let longest = len(u).max(len(v)).max(len(sub(c, b)));
+    longest < 1e-15 || len(cross(u, v)) <= 1e-12 * longest * longest
+}
 
 #[derive(Debug)]
 pub(crate) struct Topology {
@@ -56,10 +62,7 @@ impl Topology {
                 return Err("invalid, repeated or out-of-range triangle".into());
             }
             let [a, b, c] = f.vertices;
-            let u = sub(points[b], points[a]);
-            let v = sub(points[c], points[a]);
-            let longest = len(u).max(len(v)).max(len(sub(points[c], points[b])));
-            if longest < 1e-15 || len(cross(u, v)) <= 1e-12 * longest * longest {
+            if is_degenerate_triangle(points[a], points[b], points[c]) {
                 return Err("degenerate triangle".into());
             }
             for (i, j) in [(a, b), (b, c), (c, a)] {

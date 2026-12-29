@@ -42,8 +42,11 @@ This implementation uses an explicit elastic force update with exponential
 velocity damping. It reuses the existing XPBD step for named distance
 links and a hard translating plane. Link compliance is in m/N. Fabric
 stiffness is never passed directly to an XPBD constraint. A zero-length
-link at coincidence within 1e-12 m is already satisfied. A positive
-rest length with no well-defined direction is refused.
+link at coincidence within 1e-12 m is already satisfied. A positive rest
+length with no well-defined direction is refused when at least one
+endpoint is free; when both endpoints are pinned, XPBD skips the link
+before checking its direction and reports any remaining distance error
+in the link residual.
 
 A pin follows its target position plus prescribed velocity times absolute
 simulation time. Omitting `spring_n_m` selects a pin. Supplying a positive
