@@ -33,9 +33,11 @@ def native(cmake, package, work, manifest):
     check(cmake + ["-S", str(TESTS / "cmake"), "-B", str(build),
                    "-DCMAKE_PREFIX_PATH=" + str(package), "-DCMAKE_BUILD_TYPE=Release"], work)
     check(cmake + ["--build", str(build), "--config", "Release"], work)
+    consumers = {}
     for target in ("example_c", "example_cpp"):
         name = target + (".exe" if sys.platform == "win32" else "")
         exe = build / "bin" / "Release" / target / name
+        consumers[target] = exe
         for _ in range(3):
             raw = check([str(exe)], work, {"command": "capabilities"})
             try:
@@ -48,6 +50,7 @@ def native(cmake, package, work, manifest):
             payload = json.loads((package / "examples/mesh/distance.json").read_bytes())
             request = dict(domain="mesh", command="distance", arguments=payload)
             assert json.loads(check([str(exe)], work, request))["report"]["reachable"] == 12
+    return consumers
 
 
 def exercise(build, revision, cmake):
