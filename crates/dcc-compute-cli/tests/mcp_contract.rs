@@ -29,6 +29,14 @@ const CASES: &[Case] = &[
         "schema_version",
     ),
     (
+        "mesh",
+        "mesh",
+        "follow",
+        "compute_mesh_ops__follow_surface",
+        "mesh/follow.json",
+        "schema_version",
+    ),
+    (
         "texture",
         "texture",
         "tangent-audit",

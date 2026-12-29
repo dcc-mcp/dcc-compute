@@ -1,0 +1,60 @@
+{
+  "schema_version": 1,
+  "revision": "sleeve-frame-12",
+  "topology_revision": "stitch-r1",
+  "time_s": 0.5,
+  "unit": "centimeters",
+  "object": {
+    "id": "sleeve",
+    "transform_determinant": 1,
+    "vertices": [
+      {
+        "id": "C",
+        "position": [0, 100, 20]
+      },
+      {
+        "id": "A",
+        "position": [0, 0, 20]
+      },
+      {
+        "id": "B",
+        "position": [100, 0, 20]
+      }
+    ],
+    "faces": [
+      {
+        "id": "triangle",
+        "vertices": [0, 1, 2]
+      }
+    ]
+  },
+  "binding": {
+    "object_id": "sleeve",
+    "bind_revision": "sleeve-rest",
+    "topology_revision": "stitch-r1",
+    "anchors": [
+      {
+        "id": "sticker",
+        "face_id": "triangle",
+        "vertex_ids": [
+          "A",
+          "B",
+          "C"
+        ],
+        "barycentric": [0.2, 0.3, 0.5],
+        "normal_offset_m": 0
+      },
+      {
+        "id": "root",
+        "face_id": "triangle",
+        "vertex_ids": [
+          "B",
+          "C",
+          "A"
+        ],
+        "barycentric": [0, 0.5, 0.5],
+        "normal_offset_m": 0.005
+      }
+    ]
+  }
+}

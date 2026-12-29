@@ -106,3 +106,6 @@ was 7.998 mm across 4,032 samples. Joint transforms act on different rest
 positions at the three corners. Interpolating both positions and weights
 before deformation changes their products. Inspect this independent error
 against the asset budget before accepting a refinement.
+
+For points that must move with an existing animated surface, see the
+[post-deformation attachment control](surface-follow.md).
