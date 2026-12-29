@@ -230,6 +230,13 @@ pub static OPERATIONS: &[Operation] = &[
         "rig/bind.json"
     ),
     operation!(
+        "mesh", "rig", "verify-skin", "compute_rig_ops__verify_skin",
+        "Compare one linear skin pose with observed world vertices by ID. Return rest and posed errors in metres, including valid tolerance failures.",
+        "rig-verify-skin", dcc_compute_mesh::rig::verify::verify_skin,
+        ports::Spec::new("vertices", "residuals", ports::Array, "/unit", "world", Some("seconds")),
+        "rig/verify-skin.json"
+    ),
+    operation!(
         "mesh", "hair", "strand", "compute_hair_ops__step_rooted_strand",
         "Sample a rooted planar strand with XPBD stretch and optional bend chords against a Y floor. No twist or arbitrary contact.",
         "hair-strand", dcc_compute_mesh::strand::simulate,
