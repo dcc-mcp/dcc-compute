@@ -132,6 +132,14 @@ const CASES: &[Case] = &[
         "pcg/scatter.json",
         "schema_version",
     ),
+    (
+        "render",
+        "render",
+        "compare",
+        "compute_render_ops__compare",
+        "render/compare.json",
+        "schema_version",
+    ),
     // Each new operation must have a fixture independent of the dispatcher.
 ];
 
@@ -139,6 +147,7 @@ fn enabled(feature: &str) -> bool {
     match feature {
         "scene" => cfg!(feature = "scene"),
         "motion" => cfg!(feature = "motion"),
+        "render" => cfg!(feature = "render"),
         "mesh" => cfg!(feature = "mesh"),
         "texture" => cfg!(feature = "texture"),
         "particles" => cfg!(feature = "particles"),

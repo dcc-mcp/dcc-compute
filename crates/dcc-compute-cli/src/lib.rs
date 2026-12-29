@@ -190,6 +190,11 @@ pub static OPERATIONS: &[Operation] = &[
         "Propose editable seeded placements on eligible coplanar triangles with area weights, minimum spacing, exclusions and a bounded attempt count.",
         "pcg-scatter", dcc_compute_mesh::scatter::scatter
     ),
+    operation!(
+        "render", "render", "compare", "compute_render_ops__compare",
+        "Measure decoded scene-linear channels on common valid support, preserving HDR differences, masks and signed window coordinates.",
+        "render-compare", dcc_compute_render::compare
+    ),
 ];
 
 pub fn capabilities() -> Value {

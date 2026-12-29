@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "revision": "light-v1",
+  "threshold": 0.1,
+  "reference": {
+    "frame_id": "original",
+    "metadata": {
+      "view": "main",
+      "camera_id": "cam",
+      "projection": "ortho-v1",
+      "config_digest": "config-1",
+      "display_window": [-4, 0, 8, 8],
+      "data_window": [-1, 4, 1, 6],
+      "exposure_ev": 0,
+      "color_space": "scene_linear",
+      "alpha": "opaque",
+      "time_s": 0.5
+    },
+    "valid": [
+      true,
+      true,
+      true,
+      true
+    ],
+    "channels": {
+      "beauty.R": [-0.2, 3, 1, 0],
+      "beauty.G": [0.1, 0.2, 0.3, 0.4]
+    }
+  },
+  "candidate": {
+    "frame_id": "clipped",
+    "metadata": {
+      "view": "main",
+      "camera_id": "cam",
+      "projection": "ortho-v1",
+      "config_digest": "config-1",
+      "display_window": [-4, 0, 8, 8],
+      "data_window": [-1, 4, 1, 6],
+      "exposure_ev": 0,
+      "color_space": "scene_linear",
+      "alpha": "opaque",
+      "time_s": 0.5
+    },
+    "valid": [
+      true,
+      true,
+      false,
+      true
+    ],
+    "channels": {
+      "beauty.R": [-0.2, 1, 9, 0],
+      "beauty.G": [0.1, 0.2, 0.3, 0.4]
+    }
+  }
+}
