@@ -9,6 +9,7 @@ mod edit;
 pub mod reference_projection;
 pub mod remesh;
 pub mod rig;
+pub mod scatter;
 pub mod scene;
 pub mod spatial;
 pub mod strand;

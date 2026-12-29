@@ -124,6 +124,14 @@ const CASES: &[Case] = &[
         "motion/reduce.json",
         "schema_version",
     ),
+    (
+        "mesh",
+        "pcg",
+        "scatter",
+        "compute_pcg_ops__scatter",
+        "pcg/scatter.json",
+        "schema_version",
+    ),
     // Each new operation must have a fixture independent of the dispatcher.
 ];
 
