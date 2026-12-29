@@ -1,0 +1,192 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "revision": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "algorithm": {
+      "const": "surface_darts_grid_v1"
+    },
+    "unit": {
+      "type": "string",
+      "enum": ["meters", "centimeters", "millimeters"]
+    },
+    "object": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "transform_determinant": { "type": "number" },
+        "vertices": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "position": {
+                "$ref": "#/$defs/vec3"
+              }
+            },
+            "required": ["id", "position"],
+            "additionalProperties": false
+          }
+        },
+        "faces": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "component_id": {
+                "type": ["string", "null"]
+              },
+              "vertices": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              "corner_normals": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/$defs/triangle"
+                  }
+                ]
+              }
+            },
+            "required": ["id", "vertices"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["id", "transform_determinant", "vertices", "faces"],
+      "additionalProperties": false
+    },
+    "seed": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    "prototype_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 10000
+    },
+    "max_attempts": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 200000
+    },
+    "spacing_m": {
+      "type": "number",
+      "minimum": 1e-12
+    },
+    "plane_tolerance_m": {
+      "type": "number",
+      "minimum": 0
+    },
+    "up": {
+      "type": "array",
+      "items": { "type": "number" },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "max_slope_deg": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 90
+    },
+    "face_weights": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "number",
+        "minimum": 0
+      }
+    },
+    "exclusions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "center": {
+            "type": "array",
+            "items": { "type": "number" },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "radius_m": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "required": ["center", "radius_m"],
+        "additionalProperties": false
+      },
+      "minItems": 0,
+      "maxItems": 64
+    },
+    "halo": {
+      "type": "array",
+      "items": {
+        "type": "array",
+        "items": { "type": "number" },
+        "minItems": 3,
+        "maxItems": 3
+      },
+      "minItems": 0,
+      "maxItems": 10000
+    }
+  },
+  "required": ["schema_version", "revision", "algorithm", "unit", "object", "seed", "prototype_id", "count", "max_attempts", "spacing_m", "plane_tolerance_m", "up", "max_slope_deg"],
+  "additionalProperties": false,
+  "$defs": {
+    "vec3": {
+      "type": "array",
+      "items": { "type": "number" },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "triangle": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/vec3"
+      },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "edge": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/vec3"
+      },
+      "minItems": 2,
+      "maxItems": 2
+    }
+  }
+}

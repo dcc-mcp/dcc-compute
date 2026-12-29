@@ -185,6 +185,11 @@ pub static OPERATIONS: &[Operation] = &[
         "Reduce editable rigid hierarchy tracks under scalar, local and world motion budgets. Protect events and STEP discontinuities.",
         "motion-reduce", dcc_compute_motion::reduce
     ),
+    operation!(
+        "mesh", "pcg", "scatter", "compute_pcg_ops__scatter",
+        "Propose editable seeded placements on eligible coplanar triangles with area weights, minimum spacing, exclusions and a bounded attempt count.",
+        "pcg-scatter", dcc_compute_mesh::scatter::scatter
+    ),
 ];
 
 pub fn capabilities() -> Value {
