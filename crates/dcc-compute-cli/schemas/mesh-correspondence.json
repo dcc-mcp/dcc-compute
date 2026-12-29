@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "revision", "unit", "tolerance_m", "faces", "queries"],
+  "properties": {
+    "schema_version": { "type": "integer", "const": 1 },
+    "revision": { "type": "string", "minLength": 1 },
+    "unit": { "type": "string", "enum": ["meters", "centimeters", "millimeters"] },
+    "tolerance_m": { "type": "number", "exclusiveMinimum": 0 },
+    "faces": { "type": "array", "maxItems": 200000, "items": { "$ref": "#/$defs/face" } },
+    "queries": { "type": "array", "maxItems": 100000, "items": { "$ref": "#/$defs/query" } }
+  },
+  "$defs": {
+    "vec3": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+    "identity": { "type": ["string", "null"], "maxLength": 256 },
+    "face": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["object_id", "face_id", "vertices"],
+      "properties": {
+        "object_id": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "face_id": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "component_id": { "$ref": "#/$defs/identity" },
+        "material_id": { "$ref": "#/$defs/identity" },
+        "chart_id": { "$ref": "#/$defs/identity" },
+        "vertices": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "$ref": "#/$defs/vec3" } },
+        "normal": { "$ref": "#/$defs/vec3" }
+      }
+    },
+    "query": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "position"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "position": { "$ref": "#/$defs/vec3" },
+        "object_id": { "$ref": "#/$defs/identity" },
+        "component_id": { "$ref": "#/$defs/identity" },
+        "material_id": { "$ref": "#/$defs/identity" },
+        "chart_id": { "$ref": "#/$defs/identity" },
+        "max_distance_m": { "type": "number", "minimum": 0 }
+      }
+    }
+  }
+}

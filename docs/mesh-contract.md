@@ -1,6 +1,6 @@
 # Mesh inspection contract (experimental schema 1)
 
-All four mesh CLI/MCP operations are read-only. The CLI reads a single JSON file, writes a
+All mesh CLI/MCP operations are read-only. The CLI reads a single JSON file, writes a
 structured report to stdout and never alters the file. Invalid or unsupported
 requests exit 2 and return `{"ok":false,"error_code":"invalid_or_unsupported_input",...}`
 on stderr. Findings are not process errors. A successful process exit does not
@@ -51,7 +51,9 @@ does not run the narrow-phase predicate. Active pair testing is capped at two
 million and refuses incomplete results; sparse inputs can exceed the previous
 2,000-face limit. Dense or adverse scenes remain quadratic. The public Rust
 `spatial::sweep_pairs` can be reused for independent AABBs, and accepts padding
-in the same units as its input boxes. No BVH or nearest-point index is claimed. No volume containment, signed penetration depth, topology repair, arbitrary
+in the same units as its input boxes. Static contact itself does not use the
+correspondence BVH and makes no nearest-point or volume-containment claim. No
+signed penetration depth, topology repair, arbitrary
 meshes at production scale, or collision dynamics is provided.
 
 ## Temporal: mesh swept
@@ -114,6 +116,31 @@ metadata are provided by the caller; the CLI does not open image filenames.
 The [cookbook](agent-cookbook.md) builds the 100 × 100 synthetic oracle input
 from the existing library test, expected 1,600 common pixels and IoU 1.0.
 
+## Surface correspondence: mesh correspondence
+
+`correspondence::correspond(CorrespondenceRequest)` performs a read-only
+point-to-triangle closest-point query over caller-supplied world-space faces.
+Vertices and query positions use the declared `meters`, `centimeters`, or
+`millimeters` unit. `tolerance_m` is always physical metres and controls both
+ambiguity and the deterministic BVH stopping bound.
+
+Each face carries stable object/face identity and optional component, material,
+and chart identities. Each query can restrict those identities and can provide
+an optional `max_distance_m`. The result reports the closest point in the
+declared unit, normalized barycentric corner coordinates, physical distance,
+unit normal, candidate faces evaluated, and visited BVH nodes. Two or more
+faces within `tolerance_m` return `ambiguous` with all tied stable identities.
+No attribute transfer, repair, vertex-nearest substitution, or guessed chart
+mapping is performed. A query with no matching face or no result within its
+maximum distance returns `unmapped` with a reason.
+
+The index is a deterministic median-split AABB tree. A candidate lower bound
+only prunes faces after the exact point-to-triangle predicate has established a
+current bound. The Rust tests compare indexed results with a full brute-force
+oracle on a deterministic grid. Degenerate triangles are skipped and counted
+explicitly. This is a reusable correspondence reference, not a production
+asset-transfer or large-scene performance claim.
+
 ## Library-only kernels
 
 `spatial::sweep_pairs` exposes explicit AABBs/padding for native Rust callers.
@@ -131,13 +158,15 @@ native library tests.
 ## Integration boundary
 
 Run `dcc-compute mcp-serve` as a standard stdio MCP child. The same binary
-advertises four mesh tools only when built with the `mesh` feature; their input schemas are the versioned Draft
+advertises six mesh tools only when built with the `mesh` feature; their input schemas are the versioned Draft
 2020-12 JSON files under `crates/dcc-compute-cli/schemas/`:
 
 - `compute_mesh_ops__inspect_quality`: inline Snapshot -> report.
 - `compute_mesh_ops__inspect_swept_primitives`: inline SweepRequest -> report.
 - `compute_mesh_ops__query_contacts`: inline ContactRequest -> report.
 - `compute_mesh_ops__project_reference`: inline ReferenceProjectionInput -> report.
+- `compute_mesh_ops__query_scene_bounds`: inline SceneBoundsRequest -> report.
+- `compute_mesh_ops__query_surface_correspondence`: inline CorrespondenceRequest -> report.
 
 The default profile also advertises the [particle neighbor tool](particle-contract.md). See the [cookbook](agent-cookbook.md) for the full discovery matrix.
 
