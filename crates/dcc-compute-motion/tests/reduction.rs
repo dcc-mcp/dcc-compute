@@ -109,3 +109,66 @@ fn retains_keys_when_between_key_rounding_fails_dense_check() {
     assert!(report.world_m_p95_max[1] <= 1e-12);
     assert!(report.world_deg_p95_max[1] <= 1e-10);
 }
+
+fn exact_ramp(channel: Channel, magnitude: f64) -> Request {
+    let mut q = fixture();
+    q.clip.duration_s = 3.;
+    q.clip.tracks.truncate(1);
+    let track = &mut q.clip.tracks[0];
+    track.channel = channel;
+    track.keys = (0..4)
+        .map(|i| {
+            let x = f64::from(i) * magnitude;
+            Key {
+                id: format!("k{i}"),
+                time_s: f64::from(i),
+                protected: false,
+                value: if channel == Channel::Scalar {
+                    vec![x]
+                } else {
+                    vec![x, 0., 0.]
+                },
+            }
+        })
+        .collect();
+    q.subdivisions = 8;
+    q.limits = Limits {
+        scalar: 0.,
+        local_m: 0.,
+        local_deg: 0.,
+        world_m: 0.,
+        world_deg: 0.,
+    };
+    q
+}
+
+#[test]
+fn zero_tolerance_preserves_exact_intermediate_samples() {
+    let q = exact_ramp(Channel::TranslationM, 10000.);
+    let r = reduce(q.clone()).unwrap();
+    assert_eq!(r.sample_count, 25);
+    assert_eq!(r.world_m_p95_max, [0., 0.]);
+    assert_eq!(r.upper_bounds.local_m, 0.);
+    assert_eq!(r.output_keys + r.removed_keys["move"].len(), 4);
+    for i in 0..=24 {
+        let t = i as f64 / 8.;
+        let a = evaluate(&q.clip, t).unwrap();
+        let b = evaluate(&r.clip, t).unwrap();
+        assert_eq!(a[0].translation_m, b[0].translation_m);
+    }
+}
+
+#[test]
+fn scalar_and_local_zero_tolerance_cannot_be_relaxed_by_a_world_budget() {
+    for channel in [Channel::TranslationM, Channel::Scalar] {
+        let mut q = exact_ramp(channel, 10000.);
+        q.limits.world_m = 1.;
+        let report = reduce(q).unwrap();
+        assert!(report.output_keys >= 3);
+        assert_eq!(report.limits.scalar, 0.);
+    }
+    // A binary-exact two-segment result should still be accepted.
+    let mut q = exact_ramp(Channel::Scalar, 8.);
+    q.clip.tracks[0].keys.pop();
+    assert_eq!(reduce(q).unwrap().output_keys, 2);
+}

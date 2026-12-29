@@ -26,6 +26,35 @@ The example reduces 14 keys to 6 with zero measured error. Duplicate times
 or an unknown parent are refused. Bytes count compact typed JSON for
 the clip only, including defaults.
 
+## Interval checks
+
+A deletion can introduce floating-point differences even on a linear ramp
+that matches at all original knots. Each trial now checks intermediate
+local samples in the affected interval, including scalar values. Preserve
+the earlier bound outside it. There is no additive tolerance. A limit of
+four million trial units bounds the extra work. Each interior time
+counts one unit plus the number of tracks and joints. Every trial within
+the analytic and local limits also checks the sampled world poses. If exhausted, the
+report says `dense_trial_budget` and retains untested keys. If the final
+world check still exceeds a limit, return the unmodified clip with
+`restored_for_world_precision`.
+
+The [near-half-turn example](../examples/motion/half-turn.json) turns a
+one-metre marker around the Z axis. Dropping the middle key at 0.001 s
+would change the sampled rotation there by 0.3799°. At 0.5005 s the two
+shortest arcs differ by 179.81005° and the marker positions are almost
+2 m apart. The 0.5° budget retains the key. The test also verifies a
+same-arc control with a negated quaternion and a 32-joint lever.
+
+`rejected_removals` records the track and key IDs, the time and units
+of the largest sampled local difference on the changed interval, and
+the conservative trial bounds. A sampled witness need not equal the
+continuous bound. The final report metrics refer to accepted edits only.
+
+```sh
+vx cargo run --locked -p dcc-compute-cli --no-default-features --features motion -- motion reduce examples/motion/half-turn.json
+```
+
 ## Run the fixture
 
 ```sh
@@ -51,4 +80,22 @@ measures viewport performance.
 
 ```sh
 vx python bindings/tests/benchmark.py LIBRARY motion reduce examples/motion/reduce.json
+```
+
+## Clip decode and evaluation
+
+Release profile on one Windows x64 machine. Each test runs 2,000
+single-clip JSON deserializations followed by validated pose evaluations
+at identical timestamps. Clip preparation is outside both timers.
+Peak working set includes the test harness and clip preparation, sampled
+from the OS while each test process ran. Short runs can miss the peak.
+
+| Version | Keys | JSON bytes | Decode P50 / P95 µs | Evaluate P50 / P95 µs | Observed peak bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Input | 14 | 1,337 | 3.7 / 5.2 | 0.6 / 1.0 | 11,976,704 |
+| Reduced | 6 | 811 | 2.1 / 3.2 | 0.5 / 0.9 | 8,728,576 |
+
+```sh
+vx cargo test --locked --release -p dcc-compute-motion --test intervals source_profile -- --ignored --nocapture
+vx cargo test --locked --release -p dcc-compute-motion --test intervals reduced_profile -- --ignored --nocapture
 ```
