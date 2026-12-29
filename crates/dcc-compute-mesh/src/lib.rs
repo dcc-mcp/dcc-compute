@@ -23,6 +23,7 @@ pub mod soft_body;
 pub mod spatial;
 pub mod strand;
 mod topology;
+pub mod transfer;
 pub mod xpbd;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};

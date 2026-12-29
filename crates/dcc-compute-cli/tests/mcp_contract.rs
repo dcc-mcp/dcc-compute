@@ -21,6 +21,14 @@ type Case = (
 );
 const CASES: &[Case] = &[
     (
+        "mesh",
+        "mesh",
+        "transfer",
+        "compute_mesh_ops__transfer_channels",
+        "mesh/transfer.json",
+        "schema_version",
+    ),
+    (
         "texture",
         "texture",
         "tangent-audit",
