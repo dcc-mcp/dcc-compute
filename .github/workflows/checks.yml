@@ -32,6 +32,46 @@ jobs:
       - run: cargo +1.98.1 clippy -p dcc-compute-cli --no-default-features --features mesh --locked --all-targets -- -D warnings
       - run: cargo +1.98.1 clippy -p dcc-compute-cli --no-default-features --features particles --locked --all-targets -- -D warnings
       - run: cargo +1.98.1 clippy -p dcc-compute-cli --no-default-features --features texture --locked --all-targets -- -D warnings
+      - name: Build cross-language interop artifacts
+        run: |
+          cargo +1.98.1 build -p dcc-compute-mesh-c --release --locked
+          cargo +1.98.1 build -p dcc-compute-cli --release --locked
+      - name: Enable MSVC developer command prompt
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Compile and run cross-language interop checks (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror -Icrates/dcc-compute-mesh-c/include \
+            crates/dcc-compute-mesh-c/examples/consumer.c -o target/consumer_c
+          c++ -std=c++17 -Wall -Wextra -Werror -x c++ -Icrates/dcc-compute-mesh-c/include \
+            crates/dcc-compute-mesh-c/examples/consumer.c -o target/consumer_cpp
+          python3 examples/interop/check_parity.py \
+            target/release/libdcc_compute_mesh_c.so \
+            target/release/dcc-compute \
+            target/consumer_c \
+            target/consumer_cpp
+      - name: Compile and run cross-language interop checks (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cl /nologo /std:c11 /W4 /WX /Icrates/dcc-compute-mesh-c/include `
+            crates/dcc-compute-mesh-c/examples/consumer.c /Fe:target/consumer_c.exe
+          cl /nologo /std:c++17 /W4 /WX /TP /Icrates/dcc-compute-mesh-c/include `
+            crates/dcc-compute-mesh-c/examples/consumer.c /Fe:target/consumer_cpp.exe
+          python examples/interop/check_parity.py `
+            target/release/dcc_compute_mesh_c.dll `
+            target/release/dcc-compute.exe `
+            target/consumer_c.exe `
+            target/consumer_cpp.exe
   macos:
     if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:macos')
     runs-on: macos-15

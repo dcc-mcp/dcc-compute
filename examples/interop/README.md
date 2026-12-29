@@ -31,3 +31,15 @@ produced by Cargo. The JSON envelope, stable IDs, units and revision are the
 same across Rust, C, C++, Python, Node.js and MCP. The Python example uses the
 versioned C ABI directly. Node.js intentionally uses the CLI bridge until a
 real consumer justifies a separately distributed N-API package.
+
+Verify cross-language parity and negative error readback (malformed schema,
+ABI version mismatch, empty/oversized input, malformed JSON, and invalid UTF-8)
+with:
+
+```sh
+python examples/interop/check_parity.py \
+  target/release/dcc_compute_mesh_c.dll \
+  target/release/dcc-compute.exe \
+  target/consumer_c \
+  target/consumer_cpp
+```

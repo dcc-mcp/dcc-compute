@@ -1,6 +1,5 @@
 // Node.js 18+ consumer using the stable CLI JSON contract.
 // This keeps Node deployment independent of a platform-specific native addon.
-import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 
 if (process.argv.length !== 4) {
