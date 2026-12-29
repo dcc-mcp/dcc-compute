@@ -349,6 +349,17 @@ fn feature_profile_catalogue_and_disabled_domain_refusal() {
         + (if cfg!(feature = "texture") { 2 } else { 0 })
         + CASES.iter().filter(|case| enabled(case.0)).count();
     assert_eq!(tools.len(), expected_count);
+    let manifest = dcc_compute_cli::capabilities();
+    for tool in tools {
+        let operation = manifest["report"]["operations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|op| op["tool"] == tool["name"])
+            .unwrap();
+        assert_eq!(operation["input_schema"], tool["inputSchema"]);
+        assert_eq!(operation["node"], tool["_meta"]["dcc-compute/node"]);
+    }
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
     assert_eq!(names.contains(&INSPECT), cfg!(feature = "mesh"));
     assert_eq!(names.contains(&SWEPT), cfg!(feature = "mesh"));

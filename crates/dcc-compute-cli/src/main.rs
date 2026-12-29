@@ -15,7 +15,7 @@ fn execute(args: &[String]) -> Result<Value, String> {
         );
     };
     let mut raw = Vec::new();
-    const LIMIT: u64 = 16 * 1024 * 1024;
+    const LIMIT: u64 = dcc_compute_cli::MAX_INPUT_BYTES as u64;
     let input: Box<dyn Read> = if path == "-" {
         Box::new(io::stdin())
     } else {

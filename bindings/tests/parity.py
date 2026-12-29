@@ -27,21 +27,25 @@ assert sdk.capabilities() == manifest == run(node)
 assert run([cpp], {"command": "capabilities"})["report"] == manifest
 names = [(op["domain"], op["command"]) for op in manifest["operations"]]
 assert len(set(names)) == len(names)
-for path, domain, command in [
-    ("mesh/static-crossing.json", "mesh", "inspect"),
-    ("mesh/correspondence.json", "mesh", "correspondence"),
-    ("particles/neighbor-query.json", "particles", "neighbors"),
-]:
-    if (domain, command) not in names:
-        continue
-    source = (here.parents[1] / "examples" / path).read_bytes()
-    for args, ok in [(json.loads(source), True), ({"schema_version": 99}, False)]:
+for op in manifest["operations"]:
+    domain, command = op["domain"], op["command"]
+    path = here.parents[1] / "examples" / op["example"]
+    source = path.read_bytes()
+    for args, ok in [(json.loads(source), True), ({}, False)]:
         expected = run([cli, domain, command, "-"], args, 0 if ok else 2)
-        assert expected["ok"] is ok
-        assert expected == sdk.invoke(domain, command, args)
-        assert expected == run(node + [domain, command], args)
-        assert expected == run([cpp], dict(domain=domain, command=command, arguments=args),
-                               0 if ok else 4)
-    print(domain, command, "full positive and negative envelopes agree")
+        assert expected["ok"] is ok, (domain, command)
+        results = [expected, sdk.invoke(domain, command, args),
+                   run(node + [domain, command], args),
+                   run([cpp], dict(domain=domain, command=command, arguments=args),
+                       0 if ok else 4)]
+        if ok:
+            for result in results:
+                for pointer in op["node"]["cache_exclude"]:
+                    assert pointer == "/report/timings_ms"
+                    observed = result["report"].pop("timings_ms")
+                    assert all(value >= 0 for value in observed.values())
+        assert all(item == expected for item in results), (path, ok)
+    assert path.read_bytes() == source
+    print(domain, command, "positive and negative envelopes agree")
 assert sdk.invoke("missing", "op", {})["ok"] is False
 print("ABI 1, {} compiled commands".format(len(names)))

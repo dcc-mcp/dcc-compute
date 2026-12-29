@@ -4,11 +4,12 @@ use serde_json::{json, Value};
 use std::io::{self, BufRead, Read, Write};
 
 const PROTOCOLS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
-const MAX_FRAME: usize = 4 * 1024 * 1024;
+const MAX_FRAME: usize = dcc_compute_cli::MAX_MCP_FRAME_BYTES;
 
 fn tools() -> Value {
     let tools:Vec<_>=OPERATIONS.iter().filter(|op| op.enabled() && !op.tool.is_empty()).map(|op|json!({
         "name":op.tool, "description":op.description, "inputSchema":op.schema(),
+        "_meta":{"dcc-compute/node":op.node_descriptor()},
         "annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}
     })).collect();
     json!({"tools":tools})

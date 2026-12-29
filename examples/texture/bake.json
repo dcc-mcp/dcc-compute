@@ -1,0 +1,85 @@
+{
+  "width": 16,
+  "height": 16,
+  "tile_size": 8,
+  "recipe": {
+    "algorithm_version": "procedural-pbr-v1",
+    "ambient_occlusion": null,
+    "base_color": {
+      "mask_layer": {
+        "bevel_width": 0.14,
+        "cells_x": 6,
+        "cells_y": 4,
+        "jitter": 0.25,
+        "kind": "cellular",
+        "output": "edge",
+        "seed_offset": 11
+      },
+      "primary_rgb": [
+        0.34,
+        0.32,
+        0.29
+      ],
+      "secondary_rgb": [
+        0.68,
+        0.65,
+        0.59
+      ]
+    },
+    "export_target": "gltf_core2_0",
+    "filter_mode": "exact_box",
+    "height_amplitude_m": 0.018,
+    "height_layers": [
+      {
+        "bias": 0,
+        "field": {
+          "bevel_width": 0.14,
+          "cells_x": 6,
+          "cells_y": 4,
+          "jitter": 0.25,
+          "kind": "cellular",
+          "output": "edge",
+          "seed_offset": 11
+        },
+        "id": "mortar_joints",
+        "weight": 0.78
+      },
+      {
+        "bias": 0,
+        "field": {
+          "base_period_x": 12,
+          "base_period_y": 12,
+          "kind": "periodic_fbm",
+          "lacunarity": 2,
+          "octaves": 4,
+          "persistence": 0.5,
+          "seed_offset": 101
+        },
+        "id": "stone_micro_relief",
+        "weight": 0.22
+      }
+    ],
+    "metallic": null,
+    "normal_convention": "open_gl_plus_y",
+    "physical_size_m": [
+      2,
+      2
+    ],
+    "recipe_id": "stone_joint_v1",
+    "roughness": {
+      "base_value": 0.88,
+      "mask_layer": {
+        "bevel_width": 0.14,
+        "cells_x": 6,
+        "cells_y": 4,
+        "jitter": 0.25,
+        "kind": "cellular",
+        "output": "edge",
+        "seed_offset": 11
+      },
+      "variation_value": 0.58
+    },
+    "schema_version": 1,
+    "seed": 42044
+  }
+}
