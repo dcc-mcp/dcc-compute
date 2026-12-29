@@ -195,6 +195,11 @@ pub static OPERATIONS: &[Operation] = &[
         "Measure decoded scene-linear channels on common valid support, preserving HDR differences, masks and signed window coordinates.",
         "render-compare", dcc_compute_render::compare
     ),
+    operation!(
+        "render", "render", "reproject", "compute_render_ops__reproject",
+        "Validate explicit integer current-to-previous correspondences and measure temporal residuals only on matched color samples.",
+        "render-reproject", dcc_compute_render::temporal::reproject
+    ),
 ];
 
 pub fn capabilities() -> Value {

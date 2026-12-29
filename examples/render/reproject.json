@@ -1,0 +1,171 @@
+{
+  "schema_version": 1,
+  "revision": "layer-v1",
+  "previous": {
+    "revision": "layer-v1",
+    "color": {
+      "frame_id": "frame0",
+      "metadata": {
+        "view": "main",
+        "camera_id": "cam",
+        "projection": "ortho-v1",
+        "config_digest": "config-1",
+        "display_window": [0, 0, 16, 1],
+        "data_window": [0, 0, 16, 1],
+        "exposure_ev": 0,
+        "color_space": "scene_linear",
+        "alpha": "opaque",
+        "time_s": 0
+      },
+      "valid": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "channels": {
+        "Y": [0.5, 0.5, 0.5, 0.5, 3, 3, 3, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5]
+      }
+    },
+    "object_ids": [1, 1, 1, 1, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+    "depth_m": [10, 10, 10, 10, 8, 8, 8, 10, 10, 10, 10, 10, 10, 10, 10, 10]
+  },
+  "current": {
+    "revision": "layer-v1",
+    "color": {
+      "frame_id": "frame1",
+      "metadata": {
+        "view": "main",
+        "camera_id": "cam",
+        "projection": "ortho-v1",
+        "config_digest": "config-1",
+        "display_window": [0, 0, 16, 1],
+        "data_window": [0, 0, 16, 1],
+        "exposure_ev": 0,
+        "color_space": "scene_linear",
+        "alpha": "opaque",
+        "time_s": 0.041666666666666664
+      },
+      "valid": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "channels": {
+        "Y": [0.5, 0.5, 0.5, 0.5, 0.5, 3, 3, 3, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5]
+      }
+    },
+    "object_ids": [1, 1, 1, 1, 1, 2, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1],
+    "depth_m": [10, 10, 10, 10, 10, 8, 8, 8, 10, 10, 10, 10, 10, 10, 10, 10]
+  },
+  "threshold": 0.01,
+  "depth_tolerance_m": 0.001,
+  "convention": "current_to_previous_xy_down",
+  "mapping": [
+    {
+      "previous_xy": [0, 0],
+      "expected_previous_depth_m": 10,
+      "visibility": "visible"
+    },
+    {
+      "previous_xy": [1, 0],
+      "expected_previous_depth_m": 10,
+      "visibility": "visible"
+    },
+    {
+      "previous_xy": [2, 0],
+      "expected_previous_depth_m": 10,
+      "visibility": "visible"
+    },
+    {
+      "previous_xy": [3, 0],
+      "expected_previous_depth_m": 10,
+      "visibility": "visible"
+    },
+    {
+      "previous_xy": [4, 0],
+      "expected_previous_depth_m": 10,
+      "visibility": "visible"
+    },
+    {
+      "previous_xy": [4, 0],
+      "expected_previous_depth_m": 8,
+      "visibility": "visible"
+    },
+    {
+      "previous_xy": [5, 0],
+      "expected_previous_depth_m": 8,
+      "visibility": "visible"
+    },
+    {
+      "previous_xy": [6, 0],
+      "expected_previous_depth_m": 8,
+      "visibility": "visible"
+    },
+    {
+      "previous_xy": [8, 0],
+      "expected_previous_depth_m": 10,
+      "visibility": "visible"
+    },
+    {
+      "previous_xy": [9, 0],
+      "expected_previous_depth_m": 10,
+      "visibility": "visible"
+    },
+    {
+      "previous_xy": [10, 0],
+      "expected_previous_depth_m": 10,
+      "visibility": "visible"
+    },
+    {
+      "previous_xy": [11, 0],
+      "expected_previous_depth_m": 10,
+      "visibility": "visible"
+    },
+    {
+      "previous_xy": [12, 0],
+      "expected_previous_depth_m": 10,
+      "visibility": "visible"
+    },
+    {
+      "previous_xy": [13, 0],
+      "expected_previous_depth_m": 10,
+      "visibility": "visible"
+    },
+    {
+      "previous_xy": [14, 0],
+      "expected_previous_depth_m": 10,
+      "visibility": "visible"
+    },
+    {
+      "previous_xy": [15, 0],
+      "expected_previous_depth_m": 10,
+      "visibility": "visible"
+    }
+  ]
+}
