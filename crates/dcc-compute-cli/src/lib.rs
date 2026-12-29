@@ -145,6 +145,11 @@ pub static OPERATIONS: &[Operation] = &[
         "Step a bounded distance and plane XPBD snapshot. Return new states, energy and residuals without scene mutation.",
         "mesh-xpbd-step", dcc_compute_mesh::xpbd::evaluate_step
     ),
+    operation!(
+        "particles", "particles", "dynamics", "compute_particle_ops__dynamics",
+        "Inspect or step bounded WCSPH particle snapshots with explicit SI units, boundary diagnostics and resumable checkpoints.",
+        "particles-dynamics", dcc_compute_particles::dynamics::dynamics
+    ),
 ];
 
 pub fn capabilities() -> Value {

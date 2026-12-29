@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "revision": "water-1",
+  "storage": "stream",
+  "steps": 4,
+  "boundary_error_gate": 0.05,
+  "source": {
+    "kind": "initial",
+    "time_s": 0,
+    "params": {
+      "smoothing_length_m": 0.06,
+      "rest_density_kg_m3": 1000,
+      "particle_mass_kg": 0.125,
+      "eos_stiffness_pa": 1000,
+      "eos_gamma": 7,
+      "speed_of_sound_m_s": 20,
+      "viscosity_alpha": 0.1,
+      "gravity_m_s2": [0, -9.81, 0],
+      "dt_s": 0.001,
+      "wall_restitution": 0.2,
+      "max_directed_pairs": 100000
+    },
+    "density_mode": "continuity",
+    "bounds": {
+      "min_m": [0, 0, 0],
+      "max_m": [0.4, 0.5, 0.4]
+    },
+    "particles": [
+      {
+        "id": 700,
+        "position_m": [0.1, 0.2, 0.1]
+      },
+      {
+        "id": 707,
+        "position_m": [0.15000000000000002, 0.2, 0.1]
+      },
+      {
+        "id": 714,
+        "position_m": [0.1, 0.25, 0.1]
+      },
+      {
+        "id": 721,
+        "position_m": [0.15000000000000002, 0.25, 0.1]
+      },
+      {
+        "id": 728,
+        "position_m": [0.1, 0.2, 0.15000000000000002]
+      },
+      {
+        "id": 735,
+        "position_m": [0.15000000000000002, 0.2, 0.15000000000000002]
+      },
+      {
+        "id": 742,
+        "position_m": [0.1, 0.25, 0.15000000000000002]
+      },
+      {
+        "id": 749,
+        "position_m": [0.15000000000000002, 0.25, 0.15000000000000002]
+      }
+    ],
+    "velocities_m_s": [
+      [0, 0, 0],
+      [0, 0, 0],
+      [0, 0, 0],
+      [0, 0, 0],
+      [0, 0, 0],
+      [0, 0, 0],
+      [0, 0, 0],
+      [0, 0, 0]
+    ]
+  }
+}

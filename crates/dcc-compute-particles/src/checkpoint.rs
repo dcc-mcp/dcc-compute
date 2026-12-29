@@ -187,6 +187,9 @@ impl SphCheckpoint {
 
     /// Parse and strictly validate a checkpoint from the bit-exact text format.
     pub fn from_text(text: &str) -> Result<Self, String> {
+        Self::from_text_bounded(text, MAX_CHECKPOINT_PARTICLES)
+    }
+    pub(crate) fn from_text_bounded(text: &str, limit: usize) -> Result<Self, String> {
         let mut lines = text.lines();
         let next_prefixed =
             |lines: &mut std::str::Lines<'_>, prefix: &str| -> Result<String, String> {
@@ -257,9 +260,9 @@ impl SphCheckpoint {
         let count: usize = next_prefixed(&mut lines, "count=")?
             .parse()
             .map_err(|e| format!("invalid particle count: {e}"))?;
-        if count == 0 || count > MAX_CHECKPOINT_PARTICLES {
+        if count == 0 || count > limit {
             return Err(format!(
-                "checkpoint particle count must be in 1..={MAX_CHECKPOINT_PARTICLES}, got {count}"
+                "checkpoint particle count must be in 1..={limit}, got {count}"
             ));
         }
 
