@@ -2,6 +2,7 @@
 from collections import defaultdict
 from itertools import permutations, product
 import json
+import math
 from pathlib import Path
 import sys
 
@@ -88,7 +89,7 @@ def run(sdk, young, dt):
         fields = r["evaluation"]["elements"]
         h = [point["position_m"][1] for point in fields["skin"]
              if q["rest_m"][point["binding"]["id"]][1] > 0.2]
-        height = sum(h) / len(h) - 0.004
+        height = math.fsum(h) / len(h) - 0.004
         peak = max(peak, 0.24 - height)
         worst = min(worst, fields["min_jacobian"])
         if i == 29:
