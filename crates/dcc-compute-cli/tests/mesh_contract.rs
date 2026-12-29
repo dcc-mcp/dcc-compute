@@ -145,3 +145,47 @@ fn correspondence_cli_parity_and_read_only_fixture() {
     );
     assert_eq!(std::fs::read(path).unwrap(), raw);
 }
+
+fn check_forwarded_request<T>(op: &str, name: &str)
+where
+    T: serde::de::DeserializeOwned + serde::Serialize,
+{
+    let path = example(name);
+    let input: T = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let bytes = serde_json::to_vec(&input).unwrap();
+    let forwarded = dcc_compute_cli::invoke("mesh", op, serde_json::from_slice(&bytes).unwrap());
+    let direct: Value = serde_json::from_str(&cli(op, &path)).unwrap();
+    assert_eq!(forwarded["ok"], true);
+    assert_eq!(forwarded, direct, "{name}");
+}
+
+#[test]
+fn typed_mesh_requests_forward_the_same_arguments_as_the_cli() {
+    check_forwarded_request::<Snapshot>("inspect", "static-crossing.json");
+    check_forwarded_request::<SweepRequest>("swept", "swept-reentry.json");
+    for file in ["contact-static-vf.json", "contact-swept-vf.json"] {
+        check_forwarded_request::<dcc_compute_cli::ContactRequest>("contact", file);
+    }
+}
+
+#[test]
+fn typed_contact_query_keeps_the_mode_and_rejects_invalid_tolerance() {
+    use dcc_compute_cli::{invoke, ContactQuery, ContactRequest};
+    let request = ContactRequest {
+        schema_version: 1,
+        query: ContactQuery::StaticEe {
+            edge_a: [[0., 0., 0.], [1., 0., 0.]],
+            edge_b: [[0.5, -1., 0.], [0.5, 1., 0.]],
+            tolerance_m: 1e-5,
+        },
+    };
+    let mut args = serde_json::to_value(request).unwrap();
+    assert_eq!(args["query"]["mode"], "static_ee");
+    let response = invoke("mesh", "contact", args.clone());
+    assert_eq!(response["ok"], true);
+    assert_eq!(response["report"]["min_distance_m"], 0.);
+    args["query"]["tolerance_m"] = serde_json::json!(-1.);
+    let refusal = invoke("mesh", "contact", args);
+    assert_eq!(refusal["ok"], false);
+    assert_eq!(refusal["error_code"], "invalid_or_unsupported_input");
+}

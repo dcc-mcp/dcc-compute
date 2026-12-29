@@ -320,7 +320,7 @@ fn contact(a: Tri, b: Tri, shared: &[V], e: f64) -> Contact {
         Contact::Uncertain
     }
 }
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Snapshot {
     pub schema_version: u32,
@@ -343,7 +343,7 @@ pub enum Check {
 fn default_checks() -> Vec<Check> {
     vec![Check::Topology, Check::Normals, Check::StaticContact]
 }
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CoordinateSpace {
     World,
@@ -889,7 +889,7 @@ pub fn inspect(s: Snapshot) -> Result<Report, String> {
     Ok(r)
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SweepRequest {
     pub schema_version: u32,
@@ -899,7 +899,7 @@ pub struct SweepRequest {
     pub tolerance_m: f64,
     pub intervals: Vec<SweptInterval>,
 }
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SweptInterval {
     pub pair_id: String,
@@ -909,7 +909,7 @@ pub struct SweptInterval {
     pub end_time_s: f64,
     pub primitives: Pair,
 }
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Pair {
     VertexFace {

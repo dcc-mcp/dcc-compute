@@ -27,6 +27,34 @@ revision with the resulting artifact. The native library embeds the same
 operation table used by CLI and MCP. Rust can use typed kernel crates directly
 or `dcc_compute_cli::invoke(domain, command, args)`.
 
+## Rust
+
+With the `mesh` feature, the CLI crate re-exports `ContactRequest` and
+`ContactQuery`. The mesh crate provides `Snapshot` and `SweepRequest`.
+Use Serde to forward one typed request as the operation's JSON arguments.
+
+```rust
+use dcc_compute_cli::{invoke, ContactQuery, ContactRequest};
+
+let request = ContactRequest {
+    schema_version: 1,
+    query: ContactQuery::StaticEe {
+        edge_a: [[0., 0., 0.], [1., 0., 0.]],
+        edge_b: [[0.5, -1., 0.], [0.5, 1., 0.]],
+        tolerance_m: 1e-5,
+    },
+};
+let args = serde_json::to_value(&request).unwrap();
+let response = invoke("mesh", "contact", args);
+assert_eq!(response["ok"], true);
+assert_eq!(response["report"]["min_distance_m"], 0.);
+```
+
+To send the same request by stdin, serialize `request` with
+`serde_json::to_vec` and run `dcc-compute mesh contact -`.
+The [contract tests](../crates/dcc-compute-cli/tests/mesh_contract.rs)
+compare Rust and CLI results for inspection, sweeps and contacts.
+
 ## Python
 
 ```python
