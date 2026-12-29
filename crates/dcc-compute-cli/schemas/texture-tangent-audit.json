@@ -1,0 +1,115 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "revision": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "source_uv_set": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "texture_uv_set": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "color_space": {
+      "type": "string",
+      "enum": ["linear", "srgb"]
+    },
+    "convention": {
+      "type": "string",
+      "enum": ["open_gl_plus_y", "direct_x_minus_y"]
+    },
+    "expected_convention": {
+      "type": "string",
+      "enum": ["open_gl_plus_y", "direct_x_minus_y"]
+    },
+    "basis_tolerance": {
+      "type": "number",
+      "minimum": 1e-15,
+      "maximum": 0.01
+    },
+    "uv_area_epsilon": {
+      "type": "number",
+      "minimum": 0
+    },
+    "max_error_degrees": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 180
+    },
+    "corners": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "face_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "corner_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "triangle_uv": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": { "type": "number" },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "normal": {
+            "type": "array",
+            "items": { "type": "number" },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "tangent": {
+            "type": "array",
+            "items": { "type": "number" },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "handedness": {
+            "type": "integer",
+            "minimum": -128,
+            "maximum": 127
+          },
+          "encoded_rgb": {
+            "type": "array",
+            "items": { "type": "number" },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "reference_normal": {
+            "type": "array",
+            "items": { "type": "number" },
+            "minItems": 3,
+            "maxItems": 3
+          }
+        },
+        "required": ["face_id", "corner_id", "triangle_uv", "normal", "tangent", "handedness", "encoded_rgb", "reference_normal"],
+        "additionalProperties": false
+      },
+      "minItems": 1,
+      "maxItems": 65536
+    }
+  },
+  "required": ["schema_version", "revision", "source_uv_set", "texture_uv_set", "color_space", "convention", "expected_convention", "basis_tolerance", "uv_area_epsilon", "max_error_degrees", "corners"],
+  "additionalProperties": false
+}
