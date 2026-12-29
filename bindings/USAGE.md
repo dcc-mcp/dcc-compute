@@ -75,3 +75,14 @@ partial coverage still apply on success. For 64-bit integer IDs use the raw
 JSON API in JavaScript with a lossless parser. Run subprocess calls off
 the UI thread. No plugin launches by default. Explicit approval of a
 pinned extension and its executable belongs to the embedding application.
+
+## Optional extension host
+
+When the Python client is selected, `python/extension.py` also provides
+the out-of-process plugin host. Inspect a caller-approved package with
+`python python/extension.py MANIFEST PIN`. To invoke, append the operation
+and supply one JSON object on stdin. For a version 2 Node guest also
+append `--node ABSOLUTE_NODE_EXECUTABLE`. For a version 2 native guest use
+`--native`. Only explicitly reviewed code should run. The host does not
+sandbox a guest or install an executable. Source examples and the pin
+format are in `examples/extensions/README.md` in the full repository.

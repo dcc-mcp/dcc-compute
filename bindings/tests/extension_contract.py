@@ -69,6 +69,30 @@ class ExtensionTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 extension.discover(self.manifest, self.replace(b"print(0)"))
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows interpreter redirector")
+    def test_virtual_environment_owns_the_running_interpreter(self):
+        import venv
+        env = self.manifest.parent.parent / "isolated host"
+        venv.EnvBuilder(with_pip=False).create(str(env))
+        python = str(env / "Scripts" / "python.exe")
+        probe = self.manifest.with_name("probe.py")
+        probe.write_text("import os\nprint(os.getpid())\n", encoding="utf-8")
+        script = """
+import subprocess, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import extension
+cmd = extension.launch_command(Path("main.py"), None, False)
+cmd[-1] = sys.argv[2]
+with subprocess.Popen(cmd, stdout=subprocess.PIPE) as p:
+    stdout, _ = p.communicate(timeout=20)
+    assert p.returncode == 0 and p.pid == int(stdout), (p.pid, stdout)
+"""
+        subprocess.run([python, "-I", "-c", script, str(ROOT / "bindings/python"), str(probe)],
+                       timeout=60, check=True)
+        subprocess.run([python, str(Path(__file__).resolve()), str(EXE),
+                        "ExtensionTest.test_failed_outputs"], timeout=60, check=True)
+
     def test_failed_outputs(self):
         for bad in [b"print(123)", b"print('not JSON')", b"print('x'*1100000)",
                     b"print('{\\\"x\\\":1,\\\"x\\\":2}')", b"raise SystemExit(3)"]:

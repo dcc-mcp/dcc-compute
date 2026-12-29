@@ -1,0 +1,22 @@
+{
+  "protocol": "dcc-compute/stdio-2",
+  "plugin": "example.weight_review",
+  "version": 2,
+  "operation": "review_fit",
+  "entry": "main.mjs",
+  "read_only": true,
+  "input": {
+    "revision": "string",
+    "ids": "string[]",
+    "before_m": "number[]",
+    "after_m": "number[]",
+    "peak_m": "number[]",
+    "limit_m": "number"
+  },
+  "output": {
+    "revision": "string",
+    "improved": "string[]",
+    "unchanged": "string[]",
+    "review": "string[]"
+  }
+}

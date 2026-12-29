@@ -1,2 +1,5 @@
 examples/extensions/surface-review/*.json text eol=lf
 examples/extensions/surface-review/*.py text eol=lf
+examples/extensions/weight-review/*.json text eol=lf
+examples/extensions/weight-review/*.mjs text eol=lf
+examples/extensions/card-review/*.json text eol=lf

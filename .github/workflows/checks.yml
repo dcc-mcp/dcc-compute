@@ -36,6 +36,7 @@ jobs:
       - run: cargo +1.98.1 clippy -p dcc-compute-cli --no-default-features --features texture --locked --all-targets -- -D warnings
       - name: Build cross-language interop artifacts
         run: |
+          cargo +1.98.1 build -p card-review --release --locked --target-dir target/guest
           cargo +1.98.1 build -p dcc-compute-mesh-c --release --locked
           cargo +1.98.1 build -p dcc-compute-cli --release --locked --all-features
       - name: Enable MSVC developer command prompt
@@ -51,6 +52,11 @@ jobs:
           node-version: '20'
       - name: Exercise a trusted out-of-process extension
         run: python bindings/tests/extension_contract.py target/release/dcc-compute${{ runner.os == 'Windows' && '.exe' || '' }}
+      - name: Check installed Node and native guests on live kernel reports
+        run: >-
+          python bindings/tests/guest_contract.py
+          target/release/dcc-compute${{ runner.os == 'Windows' && '.exe' || '' }}
+          target/guest/release/card-review${{ runner.os == 'Windows' && '.exe' || '' }}
       - name: Relocate selected clients and link independent C and C++ consumers
         run: python bindings/tests/bundle_contract.py target/release ${{ github.sha }}
       - name: Verify the cookbook against the full CLI and stdio MCP registry
