@@ -134,6 +134,30 @@ fn empty_grid_and_json_resume_are_exact_over_different_storage() {
 }
 
 #[test]
+fn uniform_flux_limit_does_not_depend_on_visiting_empty_tiles() {
+    for storage in [Storage::Dense, Storage::Sparse] {
+        let mut q = fixture();
+        q.storage = storage;
+        q.state.tiles.clear();
+        q.state.resolution = [4; 3];
+        q.state.voxel_m = 0.03;
+        q.dt_s = 0.01;
+        q.steps = 1;
+        q.project = false;
+
+        // Two exact half-cell fluxes are allowed, even with opposing signs.
+        q.state.background_m_s = [0., -1.5, 1.5];
+        let r = simulate(q.clone()).unwrap();
+        assert_eq!(r.samples[0].maximum_outgoing_fraction, 1.);
+        assert!(r.state.tiles.is_empty());
+
+        // Summing speeds first hides a one-ulp overshoot in the face fluxes.
+        q.state.background_m_s = [0., -0.3, 2.7];
+        assert!(simulate(q).is_err());
+    }
+}
+
+#[test]
 fn invalid_tiling_units_values_and_unstable_steps_refuse() {
     let mut q = fixture();
     q.state.tiles.push(q.state.tiles[0].clone());

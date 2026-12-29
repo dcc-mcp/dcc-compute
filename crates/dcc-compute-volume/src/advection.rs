@@ -74,12 +74,23 @@ pub(super) struct Transport {
     pub visits: usize,
 }
 
+// A sparse background may have no visited cells. Scale each face before
+// summing, exactly as in the tracer stencil, even when the work list is empty.
+pub(super) fn background_courant(q: &Request) -> f64 {
+    let dt_h = q.dt_s / q.state.voxel_m;
+    q.state
+        .background_m_s
+        .iter()
+        .map(|v| (v * dt_h).abs())
+        .sum()
+}
+
 pub(super) fn tracers(field: &Field, q: &Request) -> Result<Transport, String> {
     let work = field.work(true);
     let mut result = field.empty_like();
     let h = q.state.voxel_m;
     let dt_h = q.dt_s / h;
-    let mut courant = field.background.iter().map(|v| v.abs()).sum::<f64>() * dt_h;
+    let mut courant = background_courant(q);
     let mut seam = [0.; 3];
     for &t in &work {
         for p in field.shape.points(t) {

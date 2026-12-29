@@ -140,7 +140,7 @@ fn validate(q: &Request) -> Result<(), String> {
     {
         return Err("volume cell or pressure budget exceeded".into());
     }
-    if q.steps > 0 && s.background_m_s.iter().map(|v| v.abs()).sum::<f64>() * q.dt_s > s.voxel_m {
+    if q.steps > 0 && advection::background_courant(q) > 1. {
         return Err("background displacement exceeds one cell".into());
     }
     Ok(())
