@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "revision": "near-half-turn-v1",
+  "clip": {
+    "duration_s": 1,
+    "joints": [
+      {
+        "id": "root",
+        "translation_m": [0, 0, 0],
+        "rotation_xyzw": [0, 0, 0, 1]
+      },
+      {
+        "id": "marker",
+        "parent": "root",
+        "translation_m": [1, 0, 0],
+        "rotation_xyzw": [0, 0, 0, 1]
+      }
+    ],
+    "tracks": [
+      {
+        "id": "twist",
+        "channel": "rotation_xyzw",
+        "joint_id": "root",
+        "interpolation": "linear",
+        "keys": [
+          {
+            "id": "r0",
+            "time_s": 0,
+            "value": [0, 0, 0, 1]
+          },
+          {
+            "id": "r1",
+            "time_s": 0.001,
+            "value": [0, 0, -0.0017453283658983088, 0.9999984769132877]
+          },
+          {
+            "id": "r2",
+            "time_s": 1,
+            "value": [0, 0, 0.9999996192282494, 0.0008726645152351565]
+          }
+        ]
+      }
+    ]
+  },
+  "limits": {
+    "scalar": 0,
+    "local_m": 0,
+    "local_deg": 0.5,
+    "world_m": 2,
+    "world_deg": 0.5
+  },
+  "subdivisions": 8
+}

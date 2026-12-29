@@ -71,6 +71,18 @@ pub struct Request {
     pub limits: Limits,
     pub subdivisions: usize,
 }
+/// The local witness is sampled on the changed interval. The conservative
+/// bounds describe the entire trial, including inherited joint error.
+#[derive(Debug, Serialize)]
+pub struct RejectedRemoval {
+    pub track_id: String,
+    pub key_id: String,
+    pub witness_time_s: f64,
+    pub sampled_local_error: f64,
+    pub unit: &'static str,
+    pub trial_bounds: Limits,
+}
+
 #[derive(Debug, Serialize)]
 pub struct Report {
     pub schema_version: u32,
@@ -79,6 +91,7 @@ pub struct Report {
     pub limits: Limits,
     pub upper_bounds: Limits,
     pub removed_keys: BTreeMap<String, Vec<String>>,
+    pub rejected_removals: Vec<RejectedRemoval>,
     pub input_keys: usize,
     pub output_keys: usize,
     pub input_bytes: usize,
@@ -116,6 +129,9 @@ fn vector(v: &[f64]) -> V {
     v.try_into().expect("validated vector")
 }
 fn delta(a: Q, b: Q) -> Q {
+    if a == b || a == b.map(|v| -v) {
+        return [0., 0., 0., 1.];
+    }
     let q = unit(mul(conjugate(a), b));
     if q[3] < 0. {
         q.map(|v| -v)
@@ -389,31 +405,61 @@ fn dense_time(knots: &[f64], subdivisions: usize, count: usize, i: usize, durati
     }
 }
 
-fn dense_interval_within(
-    r: &Request,
-    trial: &Clip,
-    layout: &Layout,
-    knots: &[f64],
-    start_t: f64,
-    end_t: f64,
-) -> bool {
-    let count = (knots.len() - 1) * r.subdivisions + 1;
-    let lo = knots.partition_point(|&t| t < start_t);
-    let hi = knots.partition_point(|&t| t < end_t);
-    for i in (lo * r.subdivisions)..=(hi * r.subdivisions).min(count - 1) {
-        let time = dense_time(knots, r.subdivisions, count, i, r.clip.duration_s);
+fn dense_interval_within(r: &Request, trial: &Clip, layout: &Layout, times: &[f64]) -> bool {
+    for &time in times {
         for (a, b) in poses(&r.clip, layout, time)
             .into_iter()
             .zip(poses(trial, layout, time))
         {
-            if distance(a.translation_m, b.translation_m) > r.limits.world_m + 1e-12
-                || angle(a.rotation_xyzw, b.rotation_xyzw).to_degrees() > r.limits.world_deg + 1e-10
+            if distance(a.translation_m, b.translation_m) > r.limits.world_m
+                || angle(a.rotation_xyzw, b.rotation_xyzw).to_degrees() > r.limits.world_deg
             {
                 return false;
             }
         }
     }
     true
+}
+
+fn sample_times(c: &Clip, subdivisions: usize) -> Result<Vec<f64>, String> {
+    let mut knots = vec![0., c.duration_s];
+    knots.extend(
+        c.tracks
+            .iter()
+            .flat_map(|t| t.keys.iter().map(|key| key.time_s)),
+    );
+    knots.sort_by(f64::total_cmp);
+    knots.dedup();
+    let count = (knots.len() - 1) * subdivisions + 1;
+    if count * c.joints.len() > 1_000_000 {
+        return Err("dense pose budget exceeded".into());
+    }
+    Ok((0..count)
+        .map(|i| dense_time(&knots, subdivisions, count, i, c.duration_s))
+        .collect())
+}
+
+fn local_difference(track: &Track, trial: &Track, time: f64) -> f64 {
+    let a = sample(track, time);
+    let b = sample(trial, time);
+    match track.channel {
+        Channel::TranslationM => distance(vector(&a), vector(&b)),
+        Channel::RotationXyzw => angle(rotation(&a), rotation(&b)),
+        Channel::Scalar => (a[0] - b[0]).abs(),
+    }
+}
+
+fn pose_errors(c: &Clip, trial: &Clip, layout: &Layout, times: &[f64]) -> ([f64; 2], [f64; 2]) {
+    let capacity = times.len() * c.joints.len();
+    let mut pos = Vec::with_capacity(capacity);
+    let mut ang = Vec::with_capacity(capacity);
+    for &t in times {
+        for (a, b) in poses(c, layout, t).into_iter().zip(poses(trial, layout, t)) {
+            pos.push(distance(a.translation_m, b.translation_m));
+            ang.push(angle(a.rotation_xyzw, b.rotation_xyzw).to_degrees());
+        }
+    }
+    (stats(pos), stats(ang))
 }
 
 pub fn reduce(r: Request) -> Result<Report, String> {
@@ -426,18 +472,12 @@ pub fn reduce(r: Request) -> Result<Report, String> {
     {
         return Err("invalid schema, revision or limits".into());
     }
-    let mut knots = vec![0., c.duration_s];
-    for source in &c.tracks {
-        knots.extend(source.keys.iter().map(|key| key.time_s));
-    }
-    knots.sort_by(f64::total_cmp);
-    knots.dedup();
-    let count = (knots.len() - 1) * r.subdivisions + 1;
-    if count * c.joints.len() > 1_000_000 {
-        return Err("dense pose budget exceeded".into());
-    }
+    let times = sample_times(c, r.subdivisions)?;
+    let mut work = 4_000_000usize;
+    let mut reason = "completed_greedy_pass";
     let mut out = c.clone();
     let mut removed_keys = BTreeMap::new();
+    let mut rejected_removals = Vec::new();
     let mut errors = vec![0.; c.tracks.len()];
     let mut input_keys = 0;
     let mut output_keys = 0;
@@ -446,48 +486,79 @@ pub fn reduce(r: Request) -> Result<Report, String> {
         let mut removed = vec![];
         let mut j = 1;
         while j + 1 < out.tracks[k].keys.len() {
-            if out.tracks[k].keys[j].protected
-                || (out.tracks[k].interpolation == Interpolation::Step
-                    && out.tracks[k].keys[j - 1].value != out.tracks[k].keys[j].value)
+            let t = &mut out.tracks[k];
+            if t.keys[j].protected
+                || (t.interpolation == Interpolation::Step
+                    && t.keys[j - 1].value != t.keys[j].value)
             {
                 j += 1;
                 continue;
             }
-            let start_t = out.tracks[k].keys[j - 1].time_s;
-            let end_t = out.tracks[k].keys[j + 1].time_s;
-            let dropped = out.tracks[k].keys.remove(j);
+            // Only the interval between the two surviving neighbors changes.
+            // Retain the previous bound everywhere else, including across tracks.
+            let begin = times.partition_point(|&time| time <= t.keys[j - 1].time_s);
+            let end = times.partition_point(|&time| time < t.keys[j + 1].time_s);
+            let Some(remaining) =
+                work.checked_sub((end - begin) * (1 + c.joints.len() + c.tracks.len()))
+            else {
+                reason = "dense_trial_budget";
+                break;
+            };
+            work = remaining;
+            let dropped = t.keys.remove(j);
             let previous = errors[k];
-            errors[k] = track_bound(source, &out.tracks[k]);
-            if propagate(c, &layout, &errors).within(r.limits)
-                && dense_interval_within(&r, &out, &layout, &knots, start_t, end_t)
+            let mut witness_time_s = dropped.time_s;
+            let mut observed = local_difference(source, t, witness_time_s);
+            for &time in &times[begin..end] {
+                let value = local_difference(source, t, time);
+                if value > observed {
+                    observed = value;
+                    witness_time_s = time;
+                }
+            }
+            errors[k] = track_bound(source, t).max(observed).max(previous);
+            let trial_bounds = propagate(c, &layout, &errors);
+            if trial_bounds.within(r.limits)
+                && dense_interval_within(&r, &out, &layout, &times[begin..end])
             {
                 removed.push(dropped.id)
             } else {
+                let (unit, sampled_local_error) = match source.channel {
+                    Channel::TranslationM => ("meters", observed),
+                    Channel::RotationXyzw => ("degrees", observed.to_degrees()),
+                    Channel::Scalar => ("unitless", observed),
+                };
+                rejected_removals.push(RejectedRemoval {
+                    track_id: source.id.clone(),
+                    key_id: dropped.id.clone(),
+                    witness_time_s,
+                    sampled_local_error,
+                    unit,
+                    trial_bounds,
+                });
                 errors[k] = previous;
                 out.tracks[k].keys.insert(j, dropped);
                 j += 1
             }
         }
         output_keys += out.tracks[k].keys.len();
-        removed_keys.insert(out.tracks[k].id.clone(), removed);
+        removed_keys.insert(source.id.clone(), removed);
     }
-    let mut pos = Vec::new();
-    let mut ang = Vec::new();
-    for i in 0..count {
-        let t = dense_time(&knots, r.subdivisions, count, i, c.duration_s);
-        for (a, b) in poses(c, &layout, t)
-            .into_iter()
-            .zip(poses(&out, &layout, t))
-        {
-            pos.push(distance(a.translation_m, b.translation_m));
-            ang.push(angle(a.rotation_xyzw, b.rotation_xyzw).to_degrees());
-        }
+    let (mut p, mut a) = pose_errors(c, &out, &layout, &times);
+    if p[1] > r.limits.world_m || a[1] > r.limits.world_deg {
+        // Floating-point hierarchy evaluation can round differently from the
+        // analytic propagation. Never weaken the limit or discard valid input.
+        out = c.clone();
+        removed_keys.values_mut().for_each(Vec::clear);
+        output_keys = input_keys;
+        errors.fill(0.);
+        p = [0., 0.];
+        a = [0., 0.];
+        reason = "restored_for_world_precision";
     }
-    let p = stats(pos);
-    let a = stats(ang);
-    if p[1] > r.limits.world_m + 1e-12 || a[1] > r.limits.world_deg + 1e-10 {
-        return Err("dense world validation failed".into());
-    }
+    let mut upper_bounds = propagate(c, &layout, &errors);
+    upper_bounds.world_m = upper_bounds.world_m.max(p[1]);
+    upper_bounds.world_deg = upper_bounds.world_deg.max(a[1]);
     Ok(Report {
         schema_version: 1,
         revision: r.revision,
@@ -496,12 +567,13 @@ pub fn reduce(r: Request) -> Result<Report, String> {
         input_bytes: bytes(c)?,
         output_bytes: bytes(&out)?,
         removed_keys,
+        rejected_removals,
         world_m_p95_max: p,
         world_deg_p95_max: a,
         limits: r.limits,
-        upper_bounds: propagate(c, &layout, &errors),
-        sample_count: count,
-        stop_reason: "completed_greedy_pass",
+        upper_bounds,
+        sample_count: times.len(),
+        stop_reason: reason,
         clip: out,
     })
 }
