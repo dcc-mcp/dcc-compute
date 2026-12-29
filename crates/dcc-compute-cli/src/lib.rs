@@ -160,6 +160,11 @@ pub static OPERATIONS: &[Operation] = &[
         "Multi-source edge-path distances with explicit barriers. Optional finite-element heat comparison on uncut patches. No scene edits or exact geodesic claim.",
         "mesh-distance", dcc_compute_mesh::distance::distances
     ),
+    operation!(
+        "mesh", "mesh", "decimate", "compute_mesh_ops__decimate",
+        "Build a separate geometry-only LOD using bounded quadric edge contraction, protected boundaries and measured two-sided surface samples.",
+        "mesh-decimate", dcc_compute_mesh::decimate::decimate
+    ),
 ];
 
 pub fn capabilities() -> Value {
