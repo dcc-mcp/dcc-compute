@@ -28,6 +28,9 @@ The input is bounded to 2,048 vertices, 4,096 triangles, 128 joints,
 
 To check an existing bind against a native pose, use [rig verify-skin](skin-readback.md).
 
+For eligible concave meshes, explicitly select [rig bind-shell](closed-shell.md).
+It tests full segments and reuses these weights only after acceptance.
+
 ## Run the fixture
 
 ```sh

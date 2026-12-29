@@ -127,6 +127,14 @@ const CASES: &[Case] = &[
     (
         "mesh",
         "rig",
+        "bind-shell",
+        "compute_rig_ops__bind_shell",
+        "rig/bind-shell.json",
+        "schema_version",
+    ),
+    (
+        "mesh",
+        "rig",
         "verify-skin",
         "compute_rig_ops__verify_skin",
         "rig/verify-skin.json",

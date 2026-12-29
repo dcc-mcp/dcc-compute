@@ -1,5 +1,6 @@
 //! Skeleton containment, binding and read-only analysis of existing skins.
 pub mod fit;
+pub mod shell;
 mod snapshot;
 pub mod verify;
 use crate::{
@@ -103,7 +104,16 @@ fn hierarchy(joints: &[Joint]) -> Result<Vec<Option<usize>>, String> {
     }
     Ok(parents)
 }
-pub fn bind(r: Request) -> Result<Report, String> {
+
+struct Prepared {
+    mesh: Topology,
+    joints: Vec<V>,
+    parents: Vec<Option<usize>>,
+    links: Vec<Vec<usize>>,
+    pinned: BTreeMap<usize, usize>,
+}
+
+fn prepare(r: &Request) -> Result<Prepared, String> {
     let n = r.object.vertices.len();
     let k = r.joints.len();
     if r.schema_version != 1
@@ -129,12 +139,118 @@ pub fn bind(r: Request) -> Result<Report, String> {
             .ok_or("unknown anchor joint")?;
         pinned.insert(mesh.index(vertex)?, index);
     }
+    let mut links = vec![vec![]; n];
+    for &(a, b) in mesh.edges.keys() {
+        links[a].push(b);
+        links[b].push(a)
+    }
+    let joints = r
+        .joints
+        .iter()
+        .map(|j| mul(j.position, r.unit.scale()))
+        .collect::<Vec<_>>();
+
+    Ok(Prepared {
+        mesh,
+        joints,
+        parents,
+        links,
+        pinned,
+    })
+}
+
+impl Prepared {
+    fn unsupported(&self, faces: usize) -> Option<&'static str> {
+        let n = self.mesh.points.len();
+        if self.mesh.edges.values().any(|f| f.len() != 2) {
+            return Some("unsupported_open_shell");
+        }
+        let mut stack = vec![0usize];
+        let mut seen = BTreeSet::new();
+        while let Some(i) = stack.pop() {
+            if seen.insert(i) {
+                stack.extend(self.links[i].iter().copied())
+            }
+        }
+        // Require one consistently wound topological sphere for either containment method.
+        if seen.len() != n || n + faces != self.mesh.edges.len() + 2 {
+            return Some("unsupported_topology");
+        }
+
+        None
+    }
+
+    fn weights(&self, r: &Request) -> Result<(Vec<Row>, f64), String> {
+        let Self {
+            mesh,
+            joints,
+            parents,
+            links,
+            pinned,
+        } = self;
+        let n = mesh.points.len();
+        let k = joints.len();
+        // Each non-root joint owns its incoming bone. The root is a point.
+        let mut rows = Vec::with_capacity(n);
+        for (i, &v) in mesh.points.iter().enumerate() {
+            let mut weights = vec![0.; k];
+            if let Some(&j) = pinned.get(&i) {
+                weights[j] = 1.
+            } else {
+                for (j, w) in weights.iter_mut().enumerate() {
+                    let d = point_seg(v, joints[j], joints[parents[j].unwrap_or(j)]);
+                    *w = 1. / d.max(r.tolerance_m).powi(2);
+                }
+                normalize(&mut weights)?
+            }
+            rows.push(Row {
+                vertex_id: r.object.vertices[i].id.clone(),
+                anchored: pinned.contains_key(&i),
+                distance: weights.clone(),
+                diffused: weights,
+            })
+        }
+        let mut next = vec![vec![0.; k]; n];
+        let mut delta = 0.;
+        for _ in 0..r.iterations {
+            delta = 0_f64;
+            for (i, row) in rows.iter().enumerate() {
+                if row.anchored {
+                    continue;
+                }
+                for (j, w) in next[i].iter_mut().enumerate() {
+                    let avg = links[i].iter().map(|&v| rows[v].diffused[j]).sum::<f64>()
+                        / links[i].len() as f64;
+                    *w = 0.25 * row.distance[j] + 0.75 * avg;
+                }
+                normalize(&mut next[i])?;
+                for (a, b) in next[i].iter().zip(&row.diffused) {
+                    delta = delta.max((a - b).abs())
+                }
+            }
+            for (row, new) in rows.iter_mut().zip(&mut next) {
+                if !row.anchored {
+                    std::mem::swap(&mut row.diffused, new)
+                }
+            }
+        }
+
+        Ok((rows, delta))
+    }
+}
+
+pub fn bind(r: Request) -> Result<Report, String> {
+    let setup = prepare(&r)?;
+    let mesh = &setup.mesh;
+    let joints = &setup.joints;
+    let parents = &setup.parents;
+    let k = joints.len();
     let mut report = Report {
         schema_version: 1,
-        revision: r.revision,
+        revision: r.revision.clone(),
         unit: r.unit,
         object_id: r.object.id.clone(),
-        joints: r.joints,
+        joints: r.joints.clone(),
         tolerance_m: r.tolerance_m,
         iterations: r.iterations,
         status: "unsupported_open_shell",
@@ -142,31 +258,11 @@ pub fn bind(r: Request) -> Result<Report, String> {
         weights: vec![],
         max_last_delta: None,
     };
-    if mesh.edges.values().any(|f| f.len() != 2) {
+
+    if let Some(reason) = setup.unsupported(r.object.faces.len()) {
+        report.status = reason;
         return Ok(report);
     }
-    let mut links = vec![vec![]; n];
-    for &(a, b) in mesh.edges.keys() {
-        links[a].push(b);
-        links[b].push(a)
-    }
-    let mut stack = vec![0usize];
-    let mut seen = BTreeSet::new();
-    while let Some(i) = stack.pop() {
-        if seen.insert(i) {
-            stack.extend(links[i].iter().copied())
-        }
-    }
-    // Require one consistently wound topological sphere before half-space tests.
-    if seen.len() != n || n + r.object.faces.len() != mesh.edges.len() + 2 {
-        report.status = "unsupported_topology";
-        return Ok(report);
-    }
-    let joints = report
-        .joints
-        .iter()
-        .map(|j| mul(j.position, r.unit.scale()))
-        .collect::<Vec<_>>();
     let mut clearance = vec![f64::INFINITY; k];
     let mut orientation = None;
     for f in &r.object.faces {
@@ -192,7 +288,7 @@ pub fn bind(r: Request) -> Result<Report, String> {
             report.status = "unsupported_winding";
             return Ok(report);
         }
-        for (d, p) in clearance.iter_mut().zip(&joints) {
+        for (d, p) in clearance.iter_mut().zip(joints) {
             *d = d.min(-sign * plane(*p))
         }
     }
@@ -214,50 +310,8 @@ pub fn bind(r: Request) -> Result<Report, String> {
         report.status = "outside_or_boundary";
         return Ok(report);
     }
-    // Each non-root joint owns its incoming bone. The root is a point.
-    let mut rows = Vec::with_capacity(n);
-    for (i, &v) in mesh.points.iter().enumerate() {
-        let mut weights = vec![0.; k];
-        if let Some(&j) = pinned.get(&i) {
-            weights[j] = 1.
-        } else {
-            for (j, w) in weights.iter_mut().enumerate() {
-                let d = point_seg(v, joints[j], joints[parents[j].unwrap_or(j)]);
-                *w = 1. / d.max(r.tolerance_m).powi(2);
-            }
-            normalize(&mut weights)?
-        }
-        rows.push(Row {
-            vertex_id: r.object.vertices[i].id.clone(),
-            anchored: pinned.contains_key(&i),
-            distance: weights.clone(),
-            diffused: weights,
-        })
-    }
-    let mut next = vec![vec![0.; k]; n];
-    let mut delta = 0.;
-    for _ in 0..r.iterations {
-        delta = 0_f64;
-        for (i, row) in rows.iter().enumerate() {
-            if row.anchored {
-                continue;
-            }
-            for (j, w) in next[i].iter_mut().enumerate() {
-                let avg = links[i].iter().map(|&v| rows[v].diffused[j]).sum::<f64>()
-                    / links[i].len() as f64;
-                *w = 0.25 * row.distance[j] + 0.75 * avg;
-            }
-            normalize(&mut next[i])?;
-            for (a, b) in next[i].iter().zip(&row.diffused) {
-                delta = delta.max((a - b).abs())
-            }
-        }
-        for (row, new) in rows.iter_mut().zip(&mut next) {
-            if !row.anchored {
-                std::mem::swap(&mut row.diffused, new)
-            }
-        }
-    }
+
+    let (rows, delta) = setup.weights(&r)?;
     report.status = "inside_convex_reference";
     report.max_last_delta = Some(delta);
     report.weights = rows;

@@ -244,6 +244,13 @@ pub static OPERATIONS: &[Operation] = &[
         "rig/bind.json"
     ),
     operation!(
+        "mesh", "rig", "bind-shell", "compute_rig_ops__bind_shell",
+        "Classify supplied joints using oriented solid angles and screen entire bones against a closed shell. Withhold weights on open, touching, ambiguous or unsupported geometry.",
+        "rig-bind", dcc_compute_mesh::rig::shell::bind_shell,
+        ports::Spec::new("object", "weights", ports::Array, "/unit", "shared", None),
+        "rig/bind-shell.json"
+    ),
+    operation!(
         "mesh", "rig", "verify-skin", "compute_rig_ops__verify_skin",
         "Compare one linear skin pose with observed world vertices by ID. Return rest and posed errors in metres, including valid tolerance failures.",
         "rig-verify-skin", dcc_compute_mesh::rig::verify::verify_skin,
