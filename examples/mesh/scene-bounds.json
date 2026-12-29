@@ -1,0 +1,99 @@
+{
+  "schema_version": 1,
+  "revision": 1,
+  "unit": "meters",
+  "prototypes": [
+    {
+      "id": "stone",
+      "local_bounds": {
+        "min": [-0.2, -0.2, -0.2],
+        "max": [0.2, 0.2, 0.2]
+      }
+    }
+  ],
+  "occurrences": [
+    {
+      "id": "i0",
+      "prototype_id": "stone",
+      "world_transform": {
+        "rows": [
+          [1, 0, 0, -2],
+          [0, 1, 0, 0],
+          [0, 0, 1, 0]
+        ]
+      }
+    },
+    {
+      "id": "i1",
+      "prototype_id": "stone",
+      "world_transform": {
+        "rows": [
+          [1, 0, 0, 0],
+          [0, 1, 0, 0],
+          [0, 0, 1, 0]
+        ]
+      }
+    },
+    {
+      "id": "i2",
+      "prototype_id": "stone",
+      "world_transform": {
+        "rows": [
+          [1, 0, 0, 2],
+          [0, 1, 0, 0],
+          [0, 0, 1, 0]
+        ]
+      }
+    }
+  ],
+  "refit": {
+    "revision": 2,
+    "updates": [
+      {
+        "id": "i0",
+        "world_transform": {
+          "rows": [
+            [1, 0, 0, 0.7],
+            [0, 1, 0, 0],
+            [0, 0, 1, 0]
+          ]
+        }
+      },
+      {
+        "id": "i1",
+        "world_transform": {
+          "rows": [
+            [1, 0, 0, 4],
+            [0, 1, 0, 0],
+            [0, 0, 1, 0]
+          ]
+        }
+      }
+    ]
+  },
+  "region_queries": [
+    {
+      "id": "select",
+      "bounds": {
+        "min": [-1, -1, -1],
+        "max": [1, 1, 1]
+      }
+    }
+  ],
+  "frustum_queries": [
+    {
+      "id": "positive",
+      "frustum": {
+        "planes": [
+          {
+            "normal": [1, 0, 0],
+            "offset": 0
+          }
+        ]
+      }
+    }
+  ],
+  "include_changes": true,
+  "include_world_bounds": true,
+  "compare_refit_with_rebuild": true
+}
