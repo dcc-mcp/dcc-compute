@@ -286,6 +286,11 @@ pub fn step_xpbd(
                         }
                         let delta = sub(pos_m[*a], pos_m[*b]);
                         let d = len(delta);
+                        // A zero-length stitch already at coincidence has no
+                        // usable direction and needs no further correction.
+                        if d <= 1e-12 && *rest_length_m == 0.0 {
+                            continue;
+                        }
                         if d <= 1e-12 {
                             return Err(
                                 "degenerate coincident particles in distance constraint".into()

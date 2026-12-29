@@ -285,6 +285,13 @@ pub static OPERATIONS: &[Operation] = &[
         ports::Spec::new("candidate_faces", "contour", ports::Object, "/unit", "calibrated_camera", None),
         "mesh/reference-contour.json"
     ),
+    operation!(
+        "cloth", "cloth", "membrane", "compute_cloth_ops__membrane",
+        "Measure SI orthotropic membrane and rest-flat hinge energies or advance an editable cloth state with explicit anchors, seams and a translating plane. No general mesh collision or tearing.",
+        "cloth-membrane", dcc_compute_mesh::cloth::simulate,
+        ports::Spec::new("state", "state", ports::Object, "meters", "world", Some("seconds")),
+        "cloth/membrane.json"
+    ),
 ];
 
 pub fn capabilities() -> Value {

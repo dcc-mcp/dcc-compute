@@ -1,6 +1,10 @@
-//! Atomic read-only mesh inspection proof. No Motion, DCC, solver or repair dependency.
-//! Ordinary f64 reference predicates, explicit uncertainty; not exact predicates or solid penetration.
+//! Host-neutral inspection, editing and mechanics over explicit snapshots.
+//! Geometry predicates use f64 and report numerical uncertainty where supported.
+#[cfg(feature = "cloth")]
+pub mod cloth;
 pub mod contact;
+#[cfg(feature = "cloth")]
+pub mod continuum;
 pub mod correspondence;
 pub mod curve_sweep;
 pub mod decimate;

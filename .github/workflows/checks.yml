@@ -23,6 +23,7 @@ jobs:
         run: rustup toolchain install 1.98.1 --profile minimal --component rustfmt --component clippy
       - run: cargo +1.98.1 fmt --all -- --check
       - run: cargo +1.98.1 test --workspace --locked
+      - run: cargo +1.98.1 test --locked -p dcc-compute-mesh --all-features
       - run: cargo +1.98.1 test -p dcc-compute-cli --no-default-features --locked
       - run: cargo +1.98.1 test -p dcc-compute-cli --no-default-features --features mesh --locked
       - run: cargo +1.98.1 test -p dcc-compute-cli --no-default-features --features particles --locked
@@ -53,7 +54,7 @@ jobs:
       - name: Relocate selected clients and link independent C and C++ consumers
         run: python bindings/tests/bundle_contract.py target/release ${{ github.sha }}
       - name: Verify the cookbook against the full CLI and stdio MCP registry
-        run: python examples/smoke.py target/release/dcc-compute --features mesh particles texture scene motion render media
+        run: python examples/smoke.py target/release/dcc-compute --features mesh particles texture scene motion render media cloth
       - name: Check the sampled hinge pose against an independent distance oracle
         run: python examples/mesh/check_hinge.py target/release/dcc-compute${{ runner.os == 'Windows' && '.exe' || '' }}
       - name: Compare particle pressure modes and checkpoint restarts

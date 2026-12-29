@@ -172,11 +172,20 @@ const CASES: &[Case] = &[
         "mesh/reference-contour.json",
         "schema_version",
     ),
+    (
+        "cloth",
+        "cloth",
+        "membrane",
+        "compute_cloth_ops__membrane",
+        "cloth/membrane.json",
+        "schema_version",
+    ),
     // Each new operation must have a fixture independent of the dispatcher.
 ];
 
 fn enabled(feature: &str) -> bool {
     match feature {
+        "cloth" => cfg!(feature = "cloth"),
         "scene" => cfg!(feature = "scene"),
         "motion" => cfg!(feature = "motion"),
         "render" => cfg!(feature = "render"),

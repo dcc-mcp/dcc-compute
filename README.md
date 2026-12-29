@@ -44,6 +44,8 @@ header, symbols and release rules. Integration with the
 [Core host adapter](https://github.com/dcc-mcp/dcc-mcp-core/issues/3161)
 has a separate verification process.
 
+Optional `cloth` exposes [orthotropic membrane mechanics](docs/cloth.md) without enabling the mesh transport catalogue.
+
 ## Development
 
 ```sh
