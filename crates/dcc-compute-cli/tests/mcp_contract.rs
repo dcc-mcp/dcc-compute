@@ -95,7 +95,8 @@ fn feature_profile_catalogue_and_disabled_domain_refusal() {
     let l = s.rpc(json!(1), "tools/list", json!({}));
     let tools = l["result"]["tools"].as_array().unwrap();
     let expected_count = (if cfg!(feature = "mesh") { 5 } else { 0 })
-        + (if cfg!(feature = "particles") { 1 } else { 0 });
+        + (if cfg!(feature = "particles") { 1 } else { 0 })
+        + (if cfg!(feature = "texture") { 2 } else { 0 });
     assert_eq!(tools.len(), expected_count);
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
     assert_eq!(names.contains(&INSPECT), cfg!(feature = "mesh"));
@@ -110,6 +111,14 @@ fn feature_profile_catalogue_and_disabled_domain_refusal() {
         cfg!(feature = "mesh")
     );
     assert_eq!(names.contains(&NEIGHBORS), cfg!(feature = "particles"));
+    assert_eq!(
+        names.contains(&"compute_texture_ops__evaluate_field"),
+        cfg!(feature = "texture")
+    );
+    assert_eq!(
+        names.contains(&"compute_texture_ops__bake_material_report"),
+        cfg!(feature = "texture")
+    );
 
     if !cfg!(feature = "mesh") {
         let r = s.rpc(
@@ -192,7 +201,7 @@ fn actual_stdio_three_way_parity() {
     assert_eq!(r["result"]["serverInfo"]["name"], "dcc-compute");
     let l = s.rpc(json!(1), "tools/list", json!({}));
     let tools = l["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 6);
+    assert_eq!(tools.len(), if cfg!(feature = "texture") { 8 } else { 6 });
     for (name, op, file) in [
         (INSPECT, "inspect", "static-crossing.json"),
         (INSPECT, "inspect", "topology-broadphase.json"),
@@ -736,5 +745,83 @@ fn scene_bounds_mcp_and_cli_parity_and_refusal() {
     assert_eq!(
         cli_json["report"]["region_results"][1]["occurrence_ids"],
         json!(["occ_precision"])
+    );
+}
+
+#[cfg(feature = "texture")]
+#[test]
+fn texture_mcp_and_cli_contract_roundtrip() {
+    let mut s = Server::new();
+    s.init("2025-11-25");
+
+    let eval_args = json!({
+        "schema_version": 1,
+        "seed": 0,
+        "physical_size_m": [1.0, 1.0],
+        "footprint_m": [0.125, 0.125],
+        "filter_mode": "exact_box",
+        "field": {
+            "kind": "periodic_sine",
+            "cycles_x": 10.0,
+            "cycles_y": 0.0,
+            "phase_rad": 0.0
+        },
+        "sample_points_m": [
+            [0.0625, 0.5], [0.1875, 0.5], [0.3125, 0.5], [0.4375, 0.5],
+            [0.5625, 0.5], [0.6875, 0.5], [0.8125, 0.5], [0.9375, 0.5]
+        ]
+    });
+    let r = s.rpc(
+        json!(201),
+        "tools/call",
+        json!({"name": "compute_texture_ops__evaluate_field", "arguments": eval_args}),
+    );
+    assert_eq!(r["result"]["isError"], false);
+    let rms = r["result"]["structuredContent"]["report"]["rms"]
+        .as_f64()
+        .unwrap();
+    assert!(
+        (rms - 0.12732395).abs() < 1e-6,
+        "unexpected exact box RMS: {rms}"
+    );
+
+    let recipe = serde_json::to_value(dcc_compute_texture::preset_stone_joint()).unwrap();
+    let bake_args = json!({
+        "recipe": recipe,
+        "width": 32,
+        "height": 32,
+        "tile_size": 16,
+        "reverse_tile_order": true
+    });
+    let b = s.rpc(
+        json!(202),
+        "tools/call",
+        json!({"name": "compute_texture_ops__bake_material_report", "arguments": bake_args}),
+    );
+    assert_eq!(b["result"]["isError"], false);
+    let report = &b["result"]["structuredContent"]["report"];
+    assert_eq!(report["recipe_id"], "stone_joint_v1");
+    assert_ne!(report["recipe_digest"], report["payload_digest"]);
+    assert_eq!(
+        report["export_compatibility"]["unsupported_channels"],
+        json!(["height"])
+    );
+    s.close();
+
+    // CLI smoke test for bake + preset.
+    let tmp_bake = std::env::temp_dir().join("dcc_compute_texture_bake_test.json");
+    std::fs::write(&tmp_bake, bake_args.to_string()).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_dcc-compute"))
+        .args(["texture", "bake"])
+        .arg(&tmp_bake)
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_file(&tmp_bake);
+    assert!(out.status.success());
+    let cli_json: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(cli_json["ok"], true);
+    assert_eq!(
+        cli_json["report"]["payload_digest"],
+        report["payload_digest"]
     );
 }

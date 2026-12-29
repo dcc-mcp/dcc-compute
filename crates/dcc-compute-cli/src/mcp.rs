@@ -11,9 +11,11 @@ const CONTACTS: &str = "compute_mesh_ops__query_contacts";
 const REF_PROJ: &str = "compute_mesh_ops__project_reference";
 const SCENE_BOUNDS: &str = "compute_mesh_ops__query_scene_bounds";
 const NEIGHBORS: &str = "compute_particle_ops__inspect_neighbors";
+const TEX_EVAL: &str = "compute_texture_ops__evaluate_field";
+const TEX_BAKE: &str = "compute_texture_ops__bake_material_report";
 
 fn tools() -> Value {
-    #[cfg(any(feature = "mesh", feature = "particles"))]
+    #[cfg(any(feature = "mesh", feature = "particles", feature = "texture"))]
     let annotations = json!({"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false});
     #[allow(unused_mut)]
     let mut list: Vec<Value> = Vec::new();
@@ -44,6 +46,16 @@ fn tools() -> Value {
                 .expect("checked schema");
         list.push(json!({"name":NEIGHBORS,"description":"Read-only exact-radius particle neighbors in world metres for explicit original IDs, bounded output. Fixed positions; not a fluid solver.","inputSchema":neighbors,"annotations":annotations}));
     }
+    #[cfg(feature = "texture")]
+    {
+        let eval_schema: Value =
+            serde_json::from_str(include_str!("../schemas/texture-evaluate-field.json"))
+                .expect("checked schema");
+        let bake_schema: Value = serde_json::from_str(include_str!("../schemas/texture-bake.json"))
+            .expect("checked schema");
+        list.push(json!({"name":TEX_EVAL,"description":"Read-only deterministic evaluation of a 2D periodic scalar field (sine, multi-octave fBM, or cellular distance/edge) in world meters with explicit footprint filtering.","inputSchema":eval_schema,"annotations":annotations}));
+        list.push(json!({"name":TEX_BAKE,"description":"Read-only CPU bake report for an editable procedural PBR material recipe: returns semantic channel metadata, separate recipe/payload digests, size comparison, normal convention diagnostics, and glTF 2.0 core compatibility notes.","inputSchema":bake_schema,"annotations":annotations}));
+    }
     json!({"tools": list})
 }
 
@@ -54,7 +66,7 @@ fn error(id: Value, code: i64, message: &str) -> Value {
     json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
 }
 
-#[cfg(any(feature = "mesh", feature = "particles"))]
+#[cfg(any(feature = "mesh", feature = "particles", feature = "texture"))]
 fn call(name: &str, args: Value, structured: bool) -> Value {
     // Deserialization is the typed snapshot boundary, the same library as local CLI.
     let report: Result<Value, String> = match name {
@@ -88,6 +100,16 @@ fn call(name: &str, args: Value, structured: bool) -> Value {
             .map_err(|e| e.to_string())
             .and_then(dcc_compute_particles::inspect_neighbors)
             .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string())),
+        #[cfg(feature = "texture")]
+        TEX_EVAL => serde_json::from_value(args)
+            .map_err(|e| e.to_string())
+            .and_then(dcc_compute_texture::evaluate_field)
+            .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string())),
+        #[cfg(feature = "texture")]
+        TEX_BAKE => serde_json::from_value(args)
+            .map_err(|e| e.to_string())
+            .and_then(dcc_compute_texture::bake_material_report)
+            .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string())),
         _ => unreachable!("only advertised tools dispatched"),
     };
     let (body, failed) = match report {
@@ -111,6 +133,7 @@ fn is_enabled_tool(name: &str) -> bool {
         n if (cfg!(feature = "mesh")
             && (n == INSPECT || n == SWEPT || n == CONTACTS || n == REF_PROJ || n == SCENE_BOUNDS))
             || (cfg!(feature = "particles") && n == NEIGHBORS)
+            || (cfg!(feature = "texture") && (n == TEX_EVAL || n == TEX_BAKE))
     )
 }
 
@@ -125,6 +148,8 @@ fn disabled_domain_message(name: &str) -> Option<&'static str> {
         Some("Tool domain 'mesh' is not enabled in this build")
     } else if !cfg!(feature = "particles") && name == NEIGHBORS {
         Some("Tool domain 'particles' is not enabled in this build")
+    } else if !cfg!(feature = "texture") && (name == TEX_EVAL || name == TEX_BAKE) {
+        Some("Tool domain 'texture' is not enabled in this build")
     } else {
         None
     }
@@ -225,7 +250,7 @@ impl Connection {
                 {
                     return Some(error(id, -32602, "Unsupported tool-call parameters"));
                 }
-                #[cfg(any(feature = "mesh", feature = "particles"))]
+                #[cfg(any(feature = "mesh", feature = "particles", feature = "texture"))]
                 {
                     let Some(args) = params.get("arguments").filter(|x| x.is_object()) else {
                         return Some(error(id, -32602, "Tool arguments object required"));
@@ -233,7 +258,7 @@ impl Connection {
                     let structured = matches!(self.protocol, Some("2025-11-25" | "2025-06-18"));
                     result(id, call(name, args.clone(), structured))
                 }
-                #[cfg(not(any(feature = "mesh", feature = "particles")))]
+                #[cfg(not(any(feature = "mesh", feature = "particles", feature = "texture")))]
                 unreachable!("no tools enabled")
             }
             _ => error(id, -32601, "Method not found"),
