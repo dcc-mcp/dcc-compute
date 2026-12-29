@@ -120,7 +120,7 @@ pub struct BakeReport {
 }
 
 /// Full CPU-baked material buffers (used by Rust SDK and tests).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 pub struct BakedMaterial {
     pub report: BakeReport,
     /// Single-channel height values in meters (`width * height`).
@@ -135,6 +135,55 @@ pub struct BakedMaterial {
     pub metallic: Option<Vec<f32>>,
     /// Present only when `recipe.ambient_occlusion` was explicitly supplied.
     pub ambient_occlusion: Option<Vec<f32>>,
+}
+
+/// Bounded raw JSON operation for native material and texture adapters.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PixelRequest {
+    pub schema_version: u32,
+    pub revision: String,
+    pub bake: BakeRequest,
+}
+#[derive(Debug, Serialize)]
+pub struct PixelResult {
+    pub schema_version: u32,
+    pub revision: String,
+    pub recipe: MaterialRecipe,
+    pub data: BakedMaterial,
+}
+pub fn pixels(r: PixelRequest) -> Result<PixelResult, String> {
+    if r.schema_version != SCHEMA_VERSION
+        || r.revision.trim().is_empty()
+        || r.revision.chars().count() > 256
+        || r.bake.width > 1024
+        || r.bake.height > 1024
+        || r.bake.width * r.bake.height > 65536
+        || r.bake.tile_size.is_some_and(|n| n > MAX_BAKE_DIMENSION)
+    {
+        return Err("invalid pixel request or raw payload budget".into());
+    }
+    let recipe = r.bake.recipe.clone();
+    let data = bake_material(r.bake)?;
+    if data
+        .normals
+        .iter()
+        .flatten()
+        .chain(data.base_color.iter().flatten())
+        .chain(&data.height)
+        .chain(&data.roughness)
+        .chain(data.metallic.iter().flatten())
+        .chain(data.ambient_occlusion.iter().flatten())
+        .any(|v| !v.is_finite())
+    {
+        return Err("nonfinite pixel payload".into());
+    }
+    Ok(PixelResult {
+        schema_version: SCHEMA_VERSION,
+        revision: r.revision,
+        recipe,
+        data,
+    })
 }
 
 /// Evaluate a single periodic field at explicit world points.

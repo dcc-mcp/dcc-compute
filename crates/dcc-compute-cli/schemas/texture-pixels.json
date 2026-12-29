@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "revision": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "bake": {
+      "type": "object",
+      "properties": {
+        "recipe": {
+          "type": "object"
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1024
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1024
+        },
+        "tile_size": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4096
+        },
+        "reverse_tile_order": { "type": "boolean" }
+      },
+      "required": ["recipe", "width", "height"],
+      "additionalProperties": false
+    }
+  },
+  "required": ["schema_version", "revision", "bake"],
+  "additionalProperties": false
+}
