@@ -15,7 +15,7 @@ else:
     from bundle import ROOT, file_record, relative_name, write_json
 
 SOURCE = ("Cargo.toml", "Cargo.lock", "LICENSE", "README.md", "bindings",
-          "crates", "docs", "examples", ".gitattributes")
+          "crates", "docs", "examples", ".gitattributes", ".github/workflows/checks.yml")
 CONFIG = """[source.crates-io]
 replace-with = "vendored-sources"
 

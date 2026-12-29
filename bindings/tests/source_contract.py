@@ -1,15 +1,32 @@
 """Check the archive produced from the current committed tree in a new directory."""
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from urllib.parse import unquote, urlsplit
 from zipfile import ZipFile
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
 import source_kit
+
+
+def verify_doc_links(root, records):
+    """Check repository-relative inline links, including the documented CI recipe."""
+    root = root.resolve(strict=True)
+    for name in sorted(records):
+        if name.startswith("vendor/") or not name.endswith(".md"):
+            continue
+        document = root / name
+        for href in re.findall(r"\]\(([^)\n]+)\)", document.read_text(encoding="utf-8")):
+            link = urlsplit(href)
+            if link.scheme or link.netloc or not link.path:
+                continue
+            target = document.parent / unquote(link.path)
+            target.resolve(strict=True).relative_to(root)
 
 
 def verify(path):
@@ -25,6 +42,7 @@ def verify(path):
         records = {p.relative_to(root).as_posix(): source_kit.file_record(p)
                    for p in root.rglob("*") if p.is_file() and p.name != "source-kit.json"}
         assert manifest["files"] == records
+        verify_doc_links(root, records)
         assert manifest["dependencies"] and all(
             item in records for dep in manifest["dependencies"] for item in dep["notices"])
         empty = work / "cargo"
