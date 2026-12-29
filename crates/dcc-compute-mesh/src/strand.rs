@@ -61,7 +61,7 @@ fn bending(p: &[XpbdParticle]) -> f64 {
         .map(|w| {
             let a = sub(w[1].position, w[0].position);
             let b = sub(w[2].position, w[1].position);
-            len(cross(a, b)).atan2(dot(a, b)).to_degrees()
+            libm::atan2(len(cross(a, b)), dot(a, b)).to_degrees()
         })
         .fold(0., f64::max)
 }

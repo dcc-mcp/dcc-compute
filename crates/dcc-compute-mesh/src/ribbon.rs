@@ -227,7 +227,7 @@ fn shape_errors(
         if i > 0 {
             let u = sub(center(&p[i..]), center(&p[i - 2..]));
             let v = sub(center(&p[i + 2..]), center(&p[i..]));
-            bend = bend.max(len(cross(u, v)).atan2(dot(u, v)).to_degrees());
+            bend = bend.max(libm::atan2(len(cross(u, v)), dot(u, v)).to_degrees());
         }
     }
     Ok((stretch, bend, twist))
@@ -262,7 +262,7 @@ pub fn simulate(q: Request) -> Result<Report, String> {
     let mut p = rest.clone();
     let mut samples = Vec::with_capacity(q.root_frames.len());
     let mut time = q.start_s;
-    let damping = (-q.damping_per_s * q.dt_s).exp();
+    let damping = libm::exp(-q.damping_per_s * q.dt_s);
     for frame in &q.root_frames {
         let next = time + q.dt_s;
         if !next.is_finite() || next <= time {
