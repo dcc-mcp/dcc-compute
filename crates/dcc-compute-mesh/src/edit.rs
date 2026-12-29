@@ -224,6 +224,9 @@ pub(crate) fn sample_stats(
             .checked_sub(to.len() + from.len())
             .ok_or("work_budget")?;
         let present: BTreeSet<_> = to.iter().map(key).collect();
+        // Shared vertices and edge midpoints occur once per incident face.
+        // Cache a distance only while the exact target slice stays fixed.
+        let mut repeated = BTreeMap::new();
         for triangle in from {
             if present.contains(&key(triangle)) {
                 identical_samples += 7;
@@ -232,7 +235,10 @@ pub(crate) fn sample_stats(
             }
             *work = work.checked_sub(7 * to.len()).ok_or("work_budget")?;
             for p in samples(*triangle) {
-                distances.push(closest(p, to, 0.));
+                let distance = repeated
+                    .entry(p.map(f64::to_bits))
+                    .or_insert_with(|| closest(p, to, 0.));
+                distances.push(*distance);
             }
         }
     }
@@ -268,5 +274,57 @@ mod tests {
             sample_stats(&source, &target, &mut 219).unwrap_err(),
             "work_budget"
         );
+    }
+
+    #[test]
+    fn repeated_probes_keep_both_directions_multiplicity_and_full_work() {
+        let origin = [0., 0., 0.];
+        let a = [origin, [1., 0., 0.], [0., 1., 0.]];
+        let b = [a[1], [1., 1., 0.], a[2]];
+        let c = [origin, [0., -0.5, 0.], a[1]];
+        let original = [a, b, c];
+        for dz in [1e-9, 0.007, 0.5, 4.] {
+            // The origin occurs in both sets as an edge/vertex sample,
+            // while the nearest surface and retained facet sets differ.
+            let moved = [a[1], [1., 1., dz], a[2]];
+            let target = [
+                a,
+                moved,
+                [origin, [0., -0.5, -dz], a[1]],
+                [origin, a[2], [-0.5, 0., 0.]],
+            ];
+            let mut expected = Vec::new();
+            let mut budget = 0;
+            for (from, to) in [(&original[..], &target[..]), (&target[..], &original[..])] {
+                budget += from.len() + to.len();
+                for &tri in from {
+                    if to.contains(&tri) {
+                        expected.extend([0.; 7]);
+                    } else {
+                        budget += 7 * to.len();
+                        for p in samples(tri) {
+                            expected.push(
+                                to.iter()
+                                    .map(|&f| point_tri(p, f))
+                                    .fold(f64::INFINITY, f64::min),
+                            );
+                        }
+                    }
+                }
+            }
+            expected.sort_unstable_by(f64::total_cmp);
+            let mut remaining = budget;
+            let actual = sample_stats(&original, &target, &mut remaining).unwrap();
+            assert_eq!(remaining, 0);
+            assert_eq!(actual.samples, 49);
+            assert_eq!(actual.identical_samples, 14);
+            assert_eq!(actual.max_m, expected[48]);
+            assert_eq!(actual.p95_m, expected[46]);
+            let mut short = budget - 1;
+            assert_eq!(
+                sample_stats(&original, &target, &mut short).unwrap_err(),
+                "work_budget"
+            );
+        }
     }
 }
