@@ -1,0 +1,127 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "revision": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "unit": {
+      "type": "string",
+      "enum": ["meters", "centimeters", "millimeters"]
+    },
+    "is_closed_curve": {
+      "const": false
+    },
+    "initial_normal": {
+      "anyOf": [
+        {
+          "type": "array",
+          "items": { "type": "number" },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "frame_method": {
+      "type": "string",
+      "enum": ["rotation_minimizing"]
+    },
+    "cap_start": { "type": "boolean" },
+    "cap_end": { "type": "boolean" },
+    "local_collapse_tolerance": {
+      "type": ["number", "null"],
+      "minimum": 0
+    },
+    "profile": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "circle"
+            },
+            "samples": {
+              "type": "integer",
+              "minimum": 3,
+              "maximum": 512
+            }
+          },
+          "required": ["kind", "samples"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "polygon"
+            },
+            "points": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": { "type": "number" },
+                "minItems": 2,
+                "maxItems": 2
+              },
+              "minItems": 3,
+              "maxItems": 512
+            }
+          },
+          "required": ["kind", "points"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "sections": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "section_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "position": {
+            "type": "array",
+            "items": { "type": "number" },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "radius": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "tangent": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": { "type": "number" },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["section_id", "position", "radius"],
+        "additionalProperties": false
+      },
+      "minItems": 2,
+      "maxItems": 4096
+    }
+  },
+  "required": ["schema_version", "revision", "unit", "profile", "sections"],
+  "additionalProperties": false
+}
