@@ -1,0 +1,160 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "revision": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "unit": {
+      "type": "string",
+      "enum": ["meters", "centimeters", "millimeters"]
+    },
+    "object": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "transform_determinant": { "type": "number" },
+        "vertices": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "position": {
+                "$ref": "#/$defs/vec3"
+              }
+            },
+            "required": ["id", "position"],
+            "additionalProperties": false
+          }
+        },
+        "faces": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "component_id": {
+                "type": ["string", "null"]
+              },
+              "vertices": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              "corner_normals": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/$defs/triangle"
+                  }
+                ]
+              }
+            },
+            "required": ["id", "vertices"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["id", "transform_determinant", "vertices", "faces"],
+      "additionalProperties": false
+    },
+    "target_edge_m": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "max_deviation_m": {
+      "type": "number",
+      "minimum": 0
+    },
+    "feature_angle_deg": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 180
+    },
+    "max_operations": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 64
+    },
+    "selected_faces": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      },
+      "minItems": 1,
+      "maxItems": 512
+    },
+    "protected_edges": {
+      "type": "array",
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "minItems": 2,
+        "maxItems": 2
+      },
+      "minItems": 0
+    },
+    "face_materials": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256
+      }
+    }
+  },
+  "required": ["schema_version", "revision", "unit", "object", "target_edge_m", "max_deviation_m", "feature_angle_deg", "max_operations", "selected_faces"],
+  "additionalProperties": false,
+  "$defs": {
+    "vec3": {
+      "type": "array",
+      "items": { "type": "number" },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "triangle": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/vec3"
+      },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "edge": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/vec3"
+      },
+      "minItems": 2,
+      "maxItems": 2
+    }
+  }
+}

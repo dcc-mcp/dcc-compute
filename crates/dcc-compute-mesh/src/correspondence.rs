@@ -482,6 +482,10 @@ impl SurfaceIndex {
 }
 
 /// Deterministic closest point on a non-degenerate triangle.
+pub(crate) fn project_valid_triangle(p: V, [a, b, c]: crate::Tri) -> V {
+    closest_point_triangle(p, a, b, c).point
+}
+
 fn closest_point_triangle(p: V, a: V, b: V, c: V) -> ClosestPoint {
     let ab = sub(b, a);
     let ac = sub(c, a);

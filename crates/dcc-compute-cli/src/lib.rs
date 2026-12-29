@@ -165,6 +165,11 @@ pub static OPERATIONS: &[Operation] = &[
         "Build a separate geometry-only LOD using bounded quadric edge contraction, protected boundaries and measured two-sided surface samples.",
         "mesh-decimate", dcc_compute_mesh::decimate::decimate
     ),
+    operation!(
+        "mesh", "mesh", "remesh", "compute_mesh_ops__remesh_patch",
+        "Propose bounded local splits, collapses, flips and projected tangential relaxation on an explicitly selected indexed manifold patch.",
+        "mesh-remesh", dcc_compute_mesh::remesh::remesh
+    ),
 ];
 
 pub fn capabilities() -> Value {
