@@ -6,22 +6,22 @@ examples call that SDK instead of copying an algorithm into each transport.
 
 ## Current boundaries
 
-| Consumer | Boundary | Ownership | Status |
-| --- | --- | --- | --- |
-| Rust | typed crate APIs | Rust values owned by the caller | available |
-| CLI | versioned JSON stdin/files | process owns its buffers | available |
-| MCP | JSON-RPC over stdio | one request and one response | available |
-| C/C++ | `dcc-compute-mesh-c` C ABI | caller frees returned buffer with the paired function | experimental slice |
-| Python | `ctypes` over the C ABI | Python owns copied input, ABI owns output until freed | example |
-| Node.js | subprocess JSON bridge | child process owns transport buffers | example |
-| Plugins | versioned manifest and executable/MCP entry point | plugin process owns its state | contract direction |
+See [binary conventions and client examples](../bindings/README.md). The
+operation table backs Rust JSON dispatch, MCP discovery, the CLI and the
+versioned C ABI. Call compiled operations via C++17 or Python ctypes, or run
+the same executable from Node.js. Check `capabilities` before dispatch.
+The older three-field mesh-only C ABI remains available for inspect.
 
-The C ABI uses fixed-width status codes, a `#[repr(C)]` buffer descriptor, an
-explicit ABI version query, bounded input bytes, and a paired free function.
-Rust panics are caught at the boundary. Rust layout types never cross the ABI.
-The current slice exposes read-only mesh inspection only. A consumer must query
-capabilities and refuse an operation that is not compiled into the selected
-artifact.
+A Windows x64 release measurement at the introduction of the generic ABI
+used a fresh target directory, installed Rust 1.98.0 and cached sources.
+Mesh alone built in 18.64 seconds including the tool wrapper. Its CLI was
+1,290,752 bytes and the DLL 1,171,968 bytes, excluding debug symbols. Direct
+dependencies were mesh, serde and serde_json. It listed six mesh commands
+and refused particles. The three-domain CLI was 1,572,864 bytes and DLL
+1,454,592 bytes. With the mesh DLL loaded, 200 sequential Python 3.7.9
+ctypes calls on static-crossing.json (including JSON conversion) had
+P50 0.053 ms and P95 0.079 ms after one warm-up. Re-measure for each target
+and workload.
 
 ## Plugin direction
 

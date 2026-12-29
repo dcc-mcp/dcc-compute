@@ -72,6 +72,20 @@ jobs:
             target/release/dcc-compute.exe `
             target/consumer_c.exe `
             target/consumer_cpp.exe
+      - name: Verify compiled operations via C++17, Python and Node
+        if: runner.os == 'Linux'
+        run: |
+          c++ -std=c++17 -Wall -Wextra -Werror -Ibindings/cpp -Icrates/dcc-compute-cli/include \
+            bindings/tests/consumer.cpp -Ltarget/release -ldcc_compute_cli -o target/release/parity
+          LD_LIBRARY_PATH="$PWD/target/release" python3 bindings/tests/parity.py \
+            target/release/libdcc_compute_cli.so target/release/dcc-compute target/release/parity
+      - name: Verify compiled operations via C++17, Python and Node
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cl /nologo /std:c++17 /EHsc /W4 /WX /Ibindings/cpp /Icrates/dcc-compute-cli/include bindings/tests/consumer.cpp target/release/dcc_compute_cli.dll.lib /Fe:target/release/parity.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python bindings/tests/parity.py target/release/dcc_compute_cli.dll target/release/dcc-compute.exe target/release/parity.exe
   macos:
     if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:macos')
     runs-on: macos-15
