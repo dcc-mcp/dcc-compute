@@ -10,6 +10,7 @@
       "component_id": "body",
       "material_id": "paint",
       "chart_id": "uv-left",
+      "corner_uvs": [[0, 0], [0.5, 0], [0, 1]],
       "vertices": [[0, 0, 0], [1, 0, 0], [0, 1, 0]]
     },
     {
@@ -18,6 +19,7 @@
       "component_id": "trim",
       "material_id": "metal",
       "chart_id": "uv-right",
+      "corner_uvs": [[1, 0], [1, 1], [0.5, 1]],
       "vertices": [[1, 0, 0], [1, 1, 0], [0, 1, 0]]
     }
   ],

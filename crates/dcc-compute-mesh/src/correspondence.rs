@@ -9,10 +9,12 @@
 
 use crate::{cross, dot, finite, len, sub, Unit, V};
 use serde::{Deserialize, Serialize};
-use std::cmp::Ordering;
+use std::collections::BTreeSet;
 
 pub const SCHEMA_VERSION: u32 = 1;
-const MAX_FACES: usize = 200_000;
+const MAX_FACES: usize = 1_000_000;
+const MAX_VISITS: usize = 8_000_000;
+const MAX_TIE_IDS: usize = 100_000;
 const MAX_QUERIES: usize = 100_000;
 const MAX_ID_BYTES: usize = 256;
 const LEAF_SIZE: usize = 8;
@@ -46,6 +48,9 @@ pub struct CorrespondenceFace {
     /// normal is used. Either way the returned normal is unit length.
     #[serde(default)]
     pub normal: Option<V>,
+    /// One authored UV set in face corner order. Requires a chart identity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub corner_uvs: Option<[[f64; 2]; 3]>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -83,6 +88,7 @@ pub struct CorrespondenceResult {
     /// Physical distance in metres.
     pub distance_m: Option<f64>,
     pub normal: Option<V>,
+    pub interpolated_uv: Option<[f64; 2]>,
     pub tie_face_ids: Vec<String>,
     pub candidate_faces_evaluated: usize,
     pub visited_bvh_nodes: usize,
@@ -160,8 +166,10 @@ fn valid_optional_id(value: Option<&str>, label: &str) -> Result<(), String> {
 }
 
 fn finite_vec(value: V, label: &str) -> Result<(), String> {
-    if !finite(value) {
-        return Err(format!("{label} must contain only finite numbers"));
+    if !finite(value) || value.iter().any(|x| x.abs() > 1e30) {
+        return Err(format!(
+            "{label} must contain finite values with magnitude at most 1e30"
+        ));
     }
     Ok(())
 }
@@ -197,7 +205,7 @@ fn point_aabb_distance(point: V, min: V, max: V) -> f64 {
     squared.sqrt()
 }
 
-fn compare_key(a: &FaceRecord, b: &FaceRecord) -> Ordering {
+fn compare_key(a: &FaceRecord, b: &FaceRecord) -> std::cmp::Ordering {
     a.key.cmp(&b.key)
 }
 
@@ -264,14 +272,21 @@ fn build_node(indices: &mut [usize], faces: &[FaceRecord], nodes: &mut Vec<BvhNo
 
 fn normalize(value: V) -> Option<V> {
     let length = len(value);
-    if length.is_finite() && length > f64::EPSILON {
+    if length.is_finite() && length > 0.0 {
         Some(value.map(|component| component / length))
     } else {
         None
     }
 }
 
-fn make_face(face: CorrespondenceFace) -> Result<FaceRecord, String> {
+fn identity(face: &CorrespondenceFace) -> String {
+    fn escape(id: &str) -> String {
+        id.replace('%', "%25").replace(':', "%3A")
+    }
+    format!("{}::{}", escape(&face.object_id), escape(&face.face_id))
+}
+
+fn make_face(face: CorrespondenceFace) -> Result<Option<FaceRecord>, String> {
     valid_id(&face.object_id, "face.object_id")?;
     valid_id(&face.face_id, "face.face_id")?;
     valid_optional_id(face.component_id.as_deref(), "face.component_id")?;
@@ -280,15 +295,23 @@ fn make_face(face: CorrespondenceFace) -> Result<FaceRecord, String> {
     for (index, vertex) in face.vertices.iter().enumerate() {
         finite_vec(*vertex, &format!("face.vertices[{index}]"))?;
     }
+    if let Some(uvs) = face.corner_uvs {
+        if face.chart_id.is_none() || uvs.iter().flatten().any(|v| !v.is_finite()) {
+            return Err("corner UVs require a chart and finite coordinates".into());
+        }
+    }
     if let Some(normal) = face.normal {
         finite_vec(normal, "face.normal")?;
     }
     let [a, b, c] = face.vertices;
     let ab = sub(b, a);
     let ac = sub(c, a);
-    let geometric_normal = normalize(cross(ab, ac))
-        .ok_or_else(|| "degenerate triangle has no finite normal".to_string())?;
-    let normal = face.normal.and_then(normalize).unwrap_or(geometric_normal);
+    let area = cross(ab, ac);
+    let span = len(ab).max(len(ac)).max(len(sub(c, b)));
+    if span < 1e-30 || len(area) <= span * span * 1e-12 {
+        return Ok(None);
+    }
+    let normal = normalize(face.normal.unwrap_or(area)).ok_or("invalid face normal")?;
     let min = min3(a, b, c);
     let max = max3(a, b, c);
     let centroid = [
@@ -296,15 +319,15 @@ fn make_face(face: CorrespondenceFace) -> Result<FaceRecord, String> {
         (a[1] + b[1] + c[1]) / 3.,
         (a[2] + b[2] + c[2]) / 3.,
     ];
-    let key = format!("{}::{}", face.object_id, face.face_id);
-    Ok(FaceRecord {
+    let key = identity(&face);
+    Ok(Some(FaceRecord {
         face,
         min,
         max,
         centroid,
         normal,
         key,
-    })
+    }))
 }
 
 impl SurfaceIndex {
@@ -344,120 +367,68 @@ impl SurfaceIndex {
         query: &CorrespondenceQuery,
         tolerance_input: f64,
         scale: f64,
-    ) -> CorrespondenceResult {
-        let max_distance_input = query
+        budget: &mut usize,
+    ) -> Result<CorrespondenceResult, String> {
+        let limit = query
             .max_distance_m
-            .map(|distance| distance / scale)
+            .map(|m| m / scale)
             .unwrap_or(f64::INFINITY);
-        let mut pending = self
-            .root
-            .map(|root| {
-                vec![(
-                    point_aabb_distance(query.position, self.nodes[root].min, self.nodes[root].max),
-                    root,
-                )]
-            })
-            .unwrap_or_default();
+        let mut pending: Vec<_> = self.root.into_iter().collect();
         let mut best: Option<SearchHit> = None;
-        let mut ties: Vec<usize> = Vec::new();
+        let mut nearest = limit;
+        let mut ties = Vec::new();
         let mut candidate_faces_evaluated = 0;
         let mut visited_bvh_nodes = 0;
-
-        while !pending.is_empty() {
-            let mut next = 0;
-            for index in 1..pending.len() {
-                if pending[index]
-                    .0
-                    .total_cmp(&pending[next].0)
-                    .then(pending[index].1.cmp(&pending[next].1))
-                    == Ordering::Less
-                {
-                    next = index;
-                }
-            }
-            let (lower_bound, node_index) = pending.swap_remove(next);
-            if lower_bound > max_distance_input {
+        let bound =
+            |id: usize| point_aabb_distance(query.position, self.nodes[id].min, self.nodes[id].max);
+        while let Some(node_index) = pending.pop() {
+            *budget = budget
+                .checked_sub(1)
+                .ok_or("surface query exceeds node budget")?;
+            if bound(node_index) > limit.min(nearest + tolerance_input) {
                 continue;
-            }
-            if best
-                .as_ref()
-                .is_some_and(|hit| lower_bound > hit.distance_input + tolerance_input)
-            {
-                break;
             }
             visited_bvh_nodes += 1;
             let node = &self.nodes[node_index];
-            if node.left.is_none() && node.right.is_none() {
-                for &face_index in &node.faces {
-                    let face = &self.faces[face_index];
-                    if !Self::matches(&face.face, query) {
-                        continue;
-                    }
-                    candidate_faces_evaluated += 1;
-                    let [a, b, c] = face.face.vertices;
-                    let closest = closest_point_triangle(query.position, a, b, c);
-                    let distance_input = len(sub(query.position, closest.point));
-                    if !distance_input.is_finite() || distance_input > max_distance_input {
-                        continue;
-                    }
-                    match &mut best {
-                        None => {
-                            best = Some(SearchHit {
-                                face_index,
-                                closest,
-                                distance_input,
-                            });
-                            ties.clear();
-                            ties.push(face_index);
-                        }
-                        Some(current) => {
-                            let difference = distance_input - current.distance_input;
-                            if difference < -tolerance_input {
-                                *current = SearchHit {
-                                    face_index,
-                                    closest,
-                                    distance_input,
-                                };
-                                ties.clear();
-                                ties.push(face_index);
-                            } else if difference.abs() <= tolerance_input {
-                                if distance_input < current.distance_input {
-                                    current.distance_input = distance_input;
-                                    current.face_index = face_index;
-                                    current.closest = closest;
-                                }
-                                ties.push(face_index);
-                                if (distance_input - current.distance_input).abs() <= f64::EPSILON
-                                    && self.faces[face_index].key
-                                        < self.faces[current.face_index].key
-                                {
-                                    current.face_index = face_index;
-                                    current.closest = closest;
-                                }
-                            }
-                        }
-                    }
+            if let (Some(l), Some(r)) = (node.left, node.right) {
+                // LIFO visits the closer child first. Bounds are checked on pop.
+                pending.extend(if bound(l) <= bound(r) { [r, l] } else { [l, r] });
+                continue;
+            }
+            for &face_index in &node.faces {
+                let face = &self.faces[face_index].face;
+                if !Self::matches(face, query) {
+                    continue;
                 }
-            } else {
-                for child in [node.left, node.right].into_iter().flatten() {
-                    let child_node = &self.nodes[child];
-                    let child_bound =
-                        point_aabb_distance(query.position, child_node.min, child_node.max);
-                    if child_bound <= max_distance_input
-                        && best
-                            .as_ref()
-                            .is_none_or(|hit| child_bound <= hit.distance_input + tolerance_input)
-                    {
-                        pending.push((child_bound, child));
-                    }
+                candidate_faces_evaluated += 1;
+                let [a, b, c] = face.vertices;
+                let closest = closest_point_triangle(query.position, a, b, c);
+                let distance_input = len(sub(query.position, closest.point));
+                if !distance_input.is_finite() || !finite(closest.barycentric) {
+                    return Err("unstable surface projection".into());
                 }
+                if distance_input > limit.min(nearest + tolerance_input) {
+                    continue;
+                }
+                // Tolerance is relative to the final minimum, never transitive.
+                if best.as_ref().is_none_or(|old| {
+                    distance_input < nearest
+                        || (distance_input == nearest && face_index < old.face_index)
+                }) {
+                    best = Some(SearchHit {
+                        face_index,
+                        closest,
+                        distance_input,
+                    });
+                    nearest = distance_input;
+                }
+                ties.push((face_index, distance_input));
             }
         }
-
-        ties.sort_unstable_by(|&a, &b| self.faces[a].key.cmp(&self.faces[b].key));
-        ties.dedup();
+        ties.retain(|&(_, d)| d <= nearest + tolerance_input);
+        ties.sort_unstable_by_key(|&(i, _)| i);
         let Some(hit) = best else {
-            return CorrespondenceResult {
+            return Ok(CorrespondenceResult {
                 id: query.id.clone(),
                 status: "unmapped",
                 object_id: None,
@@ -469,6 +440,7 @@ impl SurfaceIndex {
                 barycentric: None,
                 distance_m: None,
                 normal: None,
+                interpolated_uv: None,
                 tie_face_ids: Vec::new(),
                 candidate_faces_evaluated,
                 visited_bvh_nodes,
@@ -477,11 +449,11 @@ impl SurfaceIndex {
                 } else {
                     "no matching face".into()
                 }),
-            };
+            });
         };
         let face = &self.faces[hit.face_index];
         let ambiguous = ties.len() > 1;
-        CorrespondenceResult {
+        let mut result = CorrespondenceResult {
             id: query.id.clone(),
             status: if ambiguous { "ambiguous" } else { "matched" },
             object_id: Some(face.face.object_id.clone()),
@@ -493,14 +465,19 @@ impl SurfaceIndex {
             barycentric: Some(hit.closest.barycentric),
             distance_m: Some(hit.distance_input * scale),
             normal: Some(face.normal),
+            interpolated_uv: None,
             tie_face_ids: ties
                 .iter()
-                .map(|&index| self.faces[index].key.clone())
+                .map(|&(index, _)| self.faces[index].key.clone())
                 .collect(),
             candidate_faces_evaluated,
             visited_bvh_nodes,
             reason: ambiguous.then(|| "multiple faces are within tolerance_m".into()),
+        };
+        if let (false, Some(uvs)) = (ambiguous, face.face.corner_uvs) {
+            result.interpolated_uv = Some(interpolate(&result, uvs)?);
         }
+        Ok(result)
     }
 }
 
@@ -579,73 +556,176 @@ fn closest_point_triangle(p: V, a: V, b: V, c: V) -> ClosestPoint {
     }
 }
 
-/// Run a bounded indexed point-to-triangle correspondence query.
+/// Immutable acceleration structure. Rebuild if the source revision changes.
+#[derive(Debug)]
+pub struct CorrespondenceIndex {
+    surface: SurfaceIndex,
+    unit: Unit,
+    revision: String,
+    tolerance_m: f64,
+    skipped: usize,
+}
+
+impl CorrespondenceIndex {
+    pub fn new(
+        revision: String,
+        unit: Unit,
+        tolerance_m: f64,
+        input: Vec<CorrespondenceFace>,
+    ) -> Result<Self, String> {
+        valid_id(&revision, "revision")?;
+        if !tolerance_m.is_finite()
+            || tolerance_m <= 0.
+            || !(tolerance_m / unit.scale()).is_finite()
+        {
+            return Err("invalid tolerance_m".into());
+        }
+        if input.len() > MAX_FACES {
+            return Err("face budget exceeded".into());
+        }
+        let mut seen = BTreeSet::new();
+        let mut faces = Vec::with_capacity(input.len());
+        let mut skipped = 0;
+        for face in input {
+            if !seen.insert(identity(&face)) {
+                return Err("duplicate face identity".into());
+            }
+            if let Some(record) = make_face(face)? {
+                faces.push(record)
+            } else {
+                skipped += 1
+            }
+        }
+        drop(seen);
+        Ok(Self {
+            surface: SurfaceIndex::build(faces),
+            unit,
+            revision,
+            tolerance_m,
+            skipped,
+        })
+    }
+
+    /// Adapt existing indexed world coordinates without changing vertex numbering.
+    pub fn from_snapshot(s: &crate::Snapshot) -> Result<Self, String> {
+        if s.schema_version != 1 {
+            return Err("unsupported snapshot".into());
+        }
+        let mut faces = Vec::new();
+        let mut ids = BTreeSet::new();
+        for o in &s.objects {
+            if !ids.insert(&o.id) {
+                return Err("duplicate object".into());
+            }
+            let mut vertices = BTreeSet::new();
+            for v in &o.vertices {
+                valid_id(&v.id, "vertex.id")?;
+                finite_vec(v.position, "vertex.position")?;
+                if !vertices.insert(&v.id) {
+                    return Err("duplicate vertex identity".into());
+                }
+            }
+            for f in &o.faces {
+                if faces.len() >= MAX_FACES || f.vertices.iter().any(|&i| i >= o.vertices.len()) {
+                    return Err("face limit or invalid vertex index".into());
+                }
+                faces.push(CorrespondenceFace {
+                    object_id: o.id.clone(),
+                    face_id: f.id.clone(),
+                    component_id: f.component_id.clone(),
+                    material_id: None,
+                    chart_id: None,
+                    vertices: f.vertices.map(|i| o.vertices[i].position),
+                    normal: None,
+                    corner_uvs: None,
+                });
+            }
+        }
+        Self::new(s.revision.clone(), s.unit, s.tolerance_m, faces)
+    }
+
+    pub fn query(&self, queries: &[CorrespondenceQuery]) -> Result<CorrespondenceReport, String> {
+        if queries.len() > MAX_QUERIES {
+            return Err("query budget exceeded".into());
+        }
+        let mut ids = BTreeSet::new();
+        let scale = self.unit.scale();
+        let mut budget = MAX_VISITS;
+        let mut remaining = MAX_TIE_IDS;
+        let mut results = Vec::with_capacity(queries.len());
+        for q in queries {
+            valid_id(&q.id, "query.id")?;
+            if !ids.insert(&q.id) {
+                return Err("duplicate query identity".into());
+            }
+            finite_vec(q.position, "query.position")?;
+            for id in [&q.object_id, &q.component_id, &q.material_id, &q.chart_id] {
+                valid_optional_id(id.as_deref(), "query filter")?;
+            }
+            if q.max_distance_m
+                .is_some_and(|m| m < 0. || !(m / scale).is_finite())
+            {
+                return Err("invalid max_distance_m".into());
+            }
+            let result = self
+                .surface
+                .query(q, self.tolerance_m / scale, scale, &mut budget)?;
+            remaining = remaining
+                .checked_sub(result.tie_face_ids.len())
+                .ok_or("tie output budget exceeded")?;
+            results.push(result);
+        }
+        Ok(CorrespondenceReport {
+            schema_version: 1,
+            revision: self.revision.clone(),
+            unit: self.unit,
+            tolerance_m: self.tolerance_m,
+            face_count: self.surface.faces.len() + self.skipped,
+            query_count: queries.len(),
+            indexed_face_count: self.surface.faces.len(),
+            skipped_degenerate_faces: self.skipped,
+            bvh_node_count: self.surface.nodes.len(),
+            results,
+        })
+    }
+}
+
+/// Project a linear corner field only when the correspondence is unique.
+/// The caller must bind source arrays by revision, object and face identity.
+pub fn interpolate<const N: usize>(
+    hit: &CorrespondenceResult,
+    values: [[f64; N]; 3],
+) -> Result<[f64; N], String> {
+    if hit.status != "matched" {
+        return Err("unique match required".into());
+    }
+    let weights = hit.barycentric.ok_or("missing barycentric coordinates")?;
+    if !finite(weights)
+        || weights.iter().any(|&x| !(-1e-12..=1. + 1e-12).contains(&x))
+        || (weights.iter().sum::<f64>() - 1.).abs() > 1e-12
+    {
+        return Err("invalid barycentric coordinates".into());
+    }
+    let result = std::array::from_fn(|i| {
+        values[0][i] * weights[0] + values[1][i] * weights[1] + values[2][i] * weights[2]
+    });
+    if result.iter().any(|v| !v.is_finite()) {
+        return Err("nonfinite corner field".into());
+    }
+    Ok(result)
+}
+
 pub fn correspond(request: CorrespondenceRequest) -> Result<CorrespondenceReport, String> {
     if request.schema_version != SCHEMA_VERSION {
-        return Err(format!(
-            "unsupported schema_version {} (expected {SCHEMA_VERSION})",
-            request.schema_version
-        ));
+        return Err("unsupported schema_version".into());
     }
-    valid_id(&request.revision, "revision")?;
-    if !request.tolerance_m.is_finite() || request.tolerance_m <= 0. {
-        return Err("tolerance_m must be finite and greater than zero".into());
-    }
-    if request.faces.len() > MAX_FACES {
-        return Err(format!("faces exceed bounded limit {MAX_FACES}"));
-    }
-    if request.queries.len() > MAX_QUERIES {
-        return Err(format!("queries exceed bounded limit {MAX_QUERIES}"));
-    }
-    let scale = request.unit.scale();
-    let tolerance_input = request.tolerance_m / scale;
-    let mut faces = Vec::with_capacity(request.faces.len());
-    let mut skipped_degenerate_faces = 0;
-    for face in request.faces {
-        match make_face(face) {
-            Ok(face) => faces.push(face),
-            Err(error) if error.contains("degenerate triangle") => skipped_degenerate_faces += 1,
-            Err(error) => return Err(error),
-        }
-    }
-    let mut seen = std::collections::BTreeSet::new();
-    for face in &faces {
-        if !seen.insert(face.key.clone()) {
-            return Err(format!("duplicate face identity '{}'", face.key));
-        }
-    }
-    let index = SurfaceIndex::build(faces);
-    let mut results = Vec::with_capacity(request.queries.len());
-    for query in request.queries {
-        valid_id(&query.id, "query.id")?;
-        finite_vec(query.position, "query.position")?;
-        valid_optional_id(query.object_id.as_deref(), "query.object_id")?;
-        valid_optional_id(query.component_id.as_deref(), "query.component_id")?;
-        valid_optional_id(query.material_id.as_deref(), "query.material_id")?;
-        valid_optional_id(query.chart_id.as_deref(), "query.chart_id")?;
-        if query
-            .max_distance_m
-            .is_some_and(|distance| !distance.is_finite() || distance < 0.)
-        {
-            return Err(format!(
-                "query '{}' max_distance_m must be finite and non-negative",
-                query.id
-            ));
-        }
-        results.push(index.query(&query, tolerance_input, scale));
-    }
-    Ok(CorrespondenceReport {
-        schema_version: SCHEMA_VERSION,
-        revision: request.revision,
-        unit: request.unit,
-        tolerance_m: request.tolerance_m,
-        face_count: index.faces.len() + skipped_degenerate_faces,
-        query_count: results.len(),
-        indexed_face_count: index.faces.len(),
-        skipped_degenerate_faces,
-        bvh_node_count: index.nodes.len(),
-        results,
-    })
+    CorrespondenceIndex::new(
+        request.revision,
+        request.unit,
+        request.tolerance_m,
+        request.faces,
+    )?
+    .query(&request.queries)
 }
 
 #[cfg(test)]
@@ -661,6 +741,7 @@ mod tests {
             chart_id: None,
             vertices: [a, b, c],
             normal: None,
+            corner_uvs: None,
         }
     }
 
@@ -792,7 +873,7 @@ mod tests {
         let index_faces: Vec<_> = faces
             .clone()
             .into_iter()
-            .map(|face| make_face(face).unwrap())
+            .map(|face| make_face(face).unwrap().unwrap())
             .collect();
         let index = SurfaceIndex::build(index_faces);
         for i in 0..40 {
@@ -800,19 +881,18 @@ mod tests {
                 "q",
                 [(i * 17 % 11) as f64 / 3., (i * 13 % 8) as f64 / 2., 0.2],
             );
-            let indexed = index.query(&q, 1e-9, 1.);
+            let indexed = index.query(&q, 1e-9, 1., &mut 10000).unwrap();
             let mut brute: Option<(String, f64)> = None;
             for face in &index.faces {
-                let [a, b, c] = face.face.vertices;
-                let closest = closest_point_triangle(q.position, a, b, c);
-                let distance = len(sub(q.position, closest.point));
+                let distance = crate::point_tri(q.position, face.face.vertices);
                 let key = face.key.clone();
                 if brute.as_ref().is_none_or(|current| distance < current.1) {
                     brute = Some((key, distance));
                 }
             }
             assert_eq!(indexed.status, "matched");
-            assert_eq!(indexed.distance_m.unwrap(), brute.as_ref().unwrap().1);
+            assert!((indexed.distance_m.unwrap() - brute.as_ref().unwrap().1).abs() < 1e-12);
+            assert_eq!(indexed.tie_face_ids[0], brute.unwrap().0);
             assert!(indexed.candidate_faces_evaluated <= index.faces.len());
         }
     }
@@ -833,5 +913,50 @@ mod tests {
         let report = correspond(request(vec![degenerate], vec![query("q", [0., 0., 0.])])).unwrap();
         assert_eq!(report.skipped_degenerate_faces, 1);
         assert_eq!(report.results[0].status, "unmapped");
+    }
+
+    #[test]
+    fn ties_are_relative_to_final_minimum_and_attributes_need_unique_support() {
+        let sheet = |id: &str, z: f64| face("fold", id, [0., 0., z], [1., 0., z], [0., 1., z]);
+        let mut req = request(
+            vec![sheet("a", 0.018), sheet("b", 0.009), sheet("c", 0.)],
+            vec![query("tip", [0.25, 0.25, 0.])],
+        );
+        req.tolerance_m = 0.01;
+        let index =
+            CorrespondenceIndex::new(req.revision, req.unit, req.tolerance_m, req.faces).unwrap();
+        let r = index.query(&req.queries).unwrap();
+        assert_eq!(r.results[0].tie_face_ids, ["fold::b", "fold::c"]);
+        assert_eq!(r.results[0].face_id.as_deref(), Some("c"));
+        let uv = [[0., 0.], [1., 0.], [0., 1.]];
+        assert!(interpolate(&r.results[0], uv).is_err());
+        req.queries[0].max_distance_m = Some(0.);
+        let r = index.query(&req.queries).unwrap();
+        assert_eq!(interpolate(&r.results[0], uv).unwrap(), [0.25, 0.25]);
+        assert_eq!(
+            interpolate(&r.results[0], [[0.], [1.], [1.]]).unwrap(),
+            [0.5]
+        );
+    }
+
+    #[test]
+    fn tiny_geometry_and_structured_identity() {
+        let a = face("one::two", "three", [0.; 3], [1e-9, 0., 0.], [0., 1e-9, 0.]);
+        let b = face("one", "two::three", [0.; 3], [0., 1e-9, 0.], [1e-9, 0., 0.]);
+        let q = query("probe", [0.; 3]);
+        let r = correspond(request(vec![a.clone(), b], vec![q.clone()])).unwrap();
+        assert_eq!(r.results[0].tie_face_ids.len(), 2);
+        assert!(correspond(request(vec![a], vec![q.clone(), q])).is_err());
+    }
+
+    #[test]
+    fn uv_transfer_respects_islands_and_refuses_ambiguous_support() {
+        let req: CorrespondenceRequest =
+            serde_json::from_str(include_str!("../../../examples/mesh/correspondence.json"))
+                .unwrap();
+        let report = correspond(req).unwrap();
+        assert_eq!(report.results[0].interpolated_uv, Some([0.125, 0.25]));
+        assert_eq!(report.results[1].interpolated_uv, None);
+        assert_eq!(report.results[2].interpolated_uv, None);
     }
 }
