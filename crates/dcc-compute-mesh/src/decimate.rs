@@ -20,7 +20,9 @@ pub struct Request {
     pub revision: String,
     pub unit: Unit,
     pub object: Object,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub target_faces: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub target_ratio: Option<f64>,
     pub max_collapses: usize,
     pub max_deviation_m: Option<f64>,

@@ -38,6 +38,7 @@ pub struct Request {
     pub convention: String,
     pub depth_tolerance_m: f64,
     pub threshold: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub tile: Option<Window>,
 }
 #[derive(Debug, Copy, Clone, Serialize, PartialEq, Eq)]
@@ -194,6 +195,22 @@ mod tests {
     fn fixture() -> Request {
         serde_json::from_str(include_str!("../../../examples/render/reproject.json")).unwrap()
     }
+    #[test]
+    fn full_frame_omits_the_tile_but_an_explicit_window_round_trips() {
+        let mut q = fixture();
+        q.tile = None;
+        let full = serde_json::to_value(&q).unwrap();
+        assert!(full.get("tile").is_none());
+        let mut decoded: Request = serde_json::from_value(full).unwrap();
+        assert!(decoded.tile.is_none());
+        let window = [-1, 11, 2, 12];
+        decoded.tile = Some(window);
+        let tile = serde_json::to_value(decoded).unwrap();
+        assert_eq!(tile["tile"], serde_json::json!(window));
+        let decoded: Request = serde_json::from_value(tile).unwrap();
+        assert_eq!(decoded.tile, Some(window));
+    }
+
     #[test]
     fn translating_foreground_and_brightness() {
         let mut q = fixture();

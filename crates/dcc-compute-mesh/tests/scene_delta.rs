@@ -54,3 +54,29 @@ fn reject_empty_comparisons_and_escaped_id_amplification() {
         .unwrap_err()
         .contains("batch budget"));
 }
+
+#[test]
+fn incremental_request_preserves_omitted_and_explicit_prototypes() {
+    let mut q = fixture();
+    let prototype = q.prototypes[0].id.clone();
+    let updates = &mut q.refit.as_mut().unwrap().updates;
+    updates[0].prototype_id = None;
+    updates[1].prototype_id = Some(prototype.clone());
+    let wire = serde_json::to_value(&q).unwrap();
+    let rows = &wire["refit"]["updates"];
+    assert!(rows[0].get("prototype_id").is_none());
+    assert_eq!(rows[1]["prototype_id"], prototype.0);
+    let decoded: SceneBoundsRequest = serde_json::from_value(wire).unwrap();
+    let updates = decoded.refit.unwrap().updates;
+    assert_eq!(updates[0].prototype_id, None);
+    assert_eq!(updates[1].prototype_id, Some(prototype));
+
+    q.refit = None;
+    q.include_changes = false;
+    q.compare_refit_with_rebuild = false;
+    let wire = serde_json::to_value(&q).unwrap();
+    assert!(wire.get("refit").is_none());
+    let decoded: SceneBoundsRequest = serde_json::from_value(wire).unwrap();
+    assert!(decoded.refit.is_none());
+    evaluate_scene_bounds(decoded).unwrap();
+}

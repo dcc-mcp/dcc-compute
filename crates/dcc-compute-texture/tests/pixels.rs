@@ -36,3 +36,20 @@ fn bounded_json_output() {
     r.bake.height = 1024;
     assert!(pixels(r).is_err());
 }
+
+#[test]
+fn full_frame_and_explicit_tile_size_have_distinct_wire_forms() {
+    let mut q = fixture();
+    for size in [None, Some(0), Some(8)] {
+        q.bake.tile_size = size;
+        let direct = serde_json::to_value(&q.bake).unwrap();
+        let nested = serde_json::to_value(&q).unwrap();
+        assert_eq!(direct, nested["bake"]);
+        assert_eq!(
+            direct.get("tile_size"),
+            size.map(serde_json::Value::from).as_ref()
+        );
+        let decoded: PixelRequest = serde_json::from_value(nested).unwrap();
+        assert_eq!(decoded.bake.tile_size, size);
+    }
+}

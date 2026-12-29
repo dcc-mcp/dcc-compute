@@ -134,7 +134,7 @@ pub struct OccurrenceSpec {
 #[serde(deny_unknown_fields)]
 pub struct OccurrenceUpdate {
     pub id: OccurrenceId,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prototype_id: Option<PrototypeId>,
     pub world_transform: Affine3,
 }
@@ -172,7 +172,7 @@ pub struct SceneBoundsRequest {
     pub revision: u64,
     pub prototypes: Vec<PrototypeSpec>,
     pub occurrences: Vec<OccurrenceSpec>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refit: Option<RefitSpec>,
     #[serde(default)]
     pub region_queries: Vec<NamedRegionQuery>,
