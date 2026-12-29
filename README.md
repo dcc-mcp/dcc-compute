@@ -46,6 +46,8 @@ has a separate verification process.
 
 Optional `cloth` exposes [orthotropic membrane mechanics](docs/cloth.md) without enabling the mesh transport catalogue.
 
+Optional `soft-body` adds [tetrahedral elastic response and mapped skin](docs/soft-body.md).
+
 ## Development
 
 ```sh

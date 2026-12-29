@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "revision": "foam-r1",
+  "state": {
+    "revision": "foam-r1",
+    "step_index": 0,
+    "time_s": 0,
+    "vertices": [
+      {
+        "id": "v0",
+        "position_m": [0, 0, 0],
+        "velocity_m_s": [0, 0, 0]
+      },
+      {
+        "id": "v1",
+        "position_m": [1.1, 0, 0],
+        "velocity_m_s": [0, 0, 0]
+      },
+      {
+        "id": "v2",
+        "position_m": [0, 1, 0],
+        "velocity_m_s": [0, 0, 0]
+      },
+      {
+        "id": "v3",
+        "position_m": [0, 0, 1],
+        "velocity_m_s": [0, 0, 0]
+      }
+    ]
+  },
+  "motion": {
+    "dt_s": 0.001,
+    "steps": 0,
+    "iterations": 3,
+    "gravity_m_s2": [0, -9.81, 0],
+    "damping_per_s": 2,
+    "max_kinetic_j": 200,
+    "max_penetration_m": 1e-7,
+    "attachments": [],
+    "loads_n": {},
+    "links": [],
+    "plane": null
+  },
+  "rest_m": {
+    "v0": [0, 0, 0],
+    "v1": [1, 0, 0],
+    "v2": [0, 1, 0],
+    "v3": [0, 0, 1]
+  },
+  "materials": [
+    {
+      "id": "foam",
+      "young_pa": 12000,
+      "poisson": 0.25,
+      "density_kg_m3": 240
+    }
+  ],
+  "tetrahedra": [
+    {
+      "id": "cell0",
+      "vertices": ["v0", "v1", "v2", "v3"],
+      "material_id": "foam"
+    }
+  ],
+  "skin": [
+    {
+      "id": "center",
+      "tet_id": "cell0",
+      "barycentric": [0.25, 0.25, 0.25, 0.25]
+    }
+  ],
+  "shell": []
+}

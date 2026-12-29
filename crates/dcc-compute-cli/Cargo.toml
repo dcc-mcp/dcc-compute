@@ -18,6 +18,7 @@ name = "typed-distance"
 required-features = ["mesh"]
 
 [features]
+soft-body = ["dep:dcc-compute-mesh", "dcc-compute-mesh/soft-body"]
 cloth = ["dep:dcc-compute-mesh", "dcc-compute-mesh/cloth"]
 media = ["dep:dcc-compute-media"]
 render = ["dep:dcc-compute-render"]
