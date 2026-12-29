@@ -1104,3 +1104,57 @@ fn texture_mcp_and_cli_contract_roundtrip() {
         report["payload_digest"]
     );
 }
+
+#[cfg(feature = "render")]
+#[test]
+fn render_schema_and_runtime_agree_at_integer_boundaries() {
+    let mut s = Server::new();
+    s.init("2025-11-25");
+    let list = s.rpc(json!(1), "tools/list", json!({}));
+    let name = "compute_render_ops__reproject";
+    let schema = &list["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == name)
+        .unwrap()["inputSchema"];
+    let layer = &schema["$defs"]["layer"]["properties"];
+    let object = &layer["object_ids"]["items"];
+    assert_eq!(object["maximum"], u32::MAX);
+    assert_eq!(object["minimum"], 0);
+    for window in ["data_window", "display_window"] {
+        let items = &layer["color"]["properties"]["metadata"]["properties"][window]["items"];
+        assert_eq!(items["minimum"], i32::MIN);
+        assert_eq!(items["maximum"], i32::MAX);
+    }
+    let mut q: Value =
+        serde_json::from_str(include_str!("../../../examples/render/reproject.json")).unwrap();
+    for (index, id) in [
+        json!(0),
+        json!(u32::MAX),
+        Value::Null,
+        json!(-1),
+        json!(u64::from(u32::MAX) + 1),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        q["previous"]["object_ids"][0] = id.clone();
+        q["current"]["object_ids"][0] = id.clone();
+        let rpc = s.rpc(
+            json!(index + 2),
+            "tools/call",
+            json!({"name":name,"arguments":q}),
+        );
+        let actual = &rpc["result"]["structuredContent"];
+        assert_eq!(rpc["result"]["isError"], index >= 3);
+        assert_eq!(
+            actual,
+            &dcc_compute_cli::invoke("render", "reproject", q.clone())
+        );
+        if index < 3 {
+            assert_eq!(actual["report"]["object_ids"][0], id);
+        }
+    }
+    s.close();
+}
