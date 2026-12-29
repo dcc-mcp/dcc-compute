@@ -5,6 +5,9 @@ mod contact;
 mod ffi;
 mod ports;
 
+#[cfg(feature = "mesh")]
+pub use contact::{ContactQuery, ContactRequest};
+
 pub const ABI_VERSION: u32 = 1;
 pub const MAX_INPUT_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_ABI_OUTPUT_BYTES: usize = 64 * 1024 * 1024;

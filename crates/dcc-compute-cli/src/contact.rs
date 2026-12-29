@@ -3,16 +3,16 @@ use dcc_compute_mesh::contact::{
     query_static_ee, query_static_vf, query_swept_ee, query_swept_vf, ContactResult, SweptConfig,
 };
 use dcc_compute_mesh::{Tri, V};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ContactRequest {
     pub schema_version: u32,
     pub query: ContactQuery,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ContactQuery {
     StaticVf {
