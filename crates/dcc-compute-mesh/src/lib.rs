@@ -8,6 +8,7 @@ pub mod distance;
 mod edit;
 pub mod reference_projection;
 pub mod remesh;
+pub mod rig;
 pub mod scene;
 pub mod spatial;
 mod topology;
