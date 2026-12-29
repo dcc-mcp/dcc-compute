@@ -116,12 +116,21 @@ const CASES: &[Case] = &[
         "hair/strand.json",
         "schema_version",
     ),
+    (
+        "motion",
+        "motion",
+        "reduce",
+        "compute_motion_ops__reduce_keys",
+        "motion/reduce.json",
+        "schema_version",
+    ),
     // Each new operation must have a fixture independent of the dispatcher.
 ];
 
 fn enabled(feature: &str) -> bool {
     match feature {
         "scene" => cfg!(feature = "scene"),
+        "motion" => cfg!(feature = "motion"),
         "mesh" => cfg!(feature = "mesh"),
         "texture" => cfg!(feature = "texture"),
         "particles" => cfg!(feature = "particles"),
