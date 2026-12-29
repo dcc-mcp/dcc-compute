@@ -148,6 +148,14 @@ const CASES: &[Case] = &[
         "render/reproject.json",
         "schema_version",
     ),
+    (
+        "media",
+        "media",
+        "denoise-plan",
+        "compute_media_ops__plan_render_denoise",
+        "media/denoise-plan.json",
+        "schema_version",
+    ),
     // Each new operation must have a fixture independent of the dispatcher.
 ];
 
@@ -156,6 +164,7 @@ fn enabled(feature: &str) -> bool {
         "scene" => cfg!(feature = "scene"),
         "motion" => cfg!(feature = "motion"),
         "render" => cfg!(feature = "render"),
+        "media" => cfg!(feature = "media"),
         "mesh" => cfg!(feature = "mesh"),
         "texture" => cfg!(feature = "texture"),
         "particles" => cfg!(feature = "particles"),

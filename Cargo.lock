@@ -6,12 +6,21 @@ version = 4
 name = "dcc-compute-cli"
 version = "0.0.0"
 dependencies = [
+ "dcc-compute-media",
  "dcc-compute-mesh",
  "dcc-compute-motion",
  "dcc-compute-particles",
  "dcc-compute-render",
  "dcc-compute-scene",
  "dcc-compute-texture",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "dcc-compute-media"
+version = "0.0.0"
+dependencies = [
  "serde",
  "serde_json",
 ]

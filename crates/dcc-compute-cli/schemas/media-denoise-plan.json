@@ -1,0 +1,125 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "revision": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "source": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*\\.exr$"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-fA-F0-9]{64}$"
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 268435456
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 268435456
+        },
+        "format": {
+          "const": "flat_exr_f32_matching_zero_origin"
+        },
+        "colorspace": {
+          "const": "scene-linear"
+        },
+        "alpha": {
+          "const": "opaque"
+        },
+        "passes": {
+          "type": "object",
+          "properties": {
+            "layer": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "beauty": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "albedo": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "normal": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "required": ["layer", "beauty", "albedo", "normal"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["name", "sha256", "width", "height", "format", "colorspace", "alpha", "passes"],
+      "additionalProperties": false
+    },
+    "output": {
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*\\.exr$"
+    },
+    "limits": {
+      "type": "object",
+      "properties": {
+        "threads": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64
+        },
+        "memory_mb": {
+          "type": "integer",
+          "minimum": 64,
+          "maximum": 65536
+        },
+        "timeout_secs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400
+        },
+        "max_pixels": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 268435456
+        },
+        "max_input_mb": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1048576
+        },
+        "max_output_mb": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1048576
+        },
+        "min_free_disk_mb": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1048576
+        }
+      },
+      "required": ["threads", "memory_mb", "timeout_secs", "max_pixels", "max_input_mb", "max_output_mb", "min_free_disk_mb"],
+      "additionalProperties": false
+    }
+  },
+  "required": ["schema_version", "revision", "source", "output", "limits"],
+  "additionalProperties": false
+}
