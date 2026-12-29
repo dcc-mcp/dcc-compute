@@ -1,5 +1,8 @@
 # Cross-platform JSON clients
 
+See [local deployment](../docs/deploy.md) for a relocatable CMake package,
+independent Python and Node.js folders, profile checks and a typed Rust example.
+
 Use [node ports](../docs/node-ports.md) to discover input types, required
 features, output projections and examples from the installed backend.
 The Blender example authors an editable native group from a surface field.

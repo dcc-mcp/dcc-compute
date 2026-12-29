@@ -13,6 +13,10 @@ crate-type = ["rlib", "cdylib"]
 name = "dcc-compute"
 path = "src/main.rs"
 
+[[example]]
+name = "typed-distance"
+required-features = ["mesh"]
+
 [features]
 media = ["dep:dcc-compute-media"]
 render = ["dep:dcc-compute-render"]

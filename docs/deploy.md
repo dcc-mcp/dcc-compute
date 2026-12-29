@@ -1,0 +1,88 @@
+# Local deployment
+
+Build on each host for the intended OS, architecture and toolchain.
+Use a clean target directory per profile so the executable and shared
+library are from the same checkout and build. Keep the checkout at that
+revision while collecting the headers and source clients.
+
+## Build a mesh deployment
+
+```sh
+vx cargo build --locked --release -p dcc-compute-cli --no-default-features --features mesh --target-dir target/mesh
+vx cargo tree --locked -p dcc-compute-cli --no-default-features --features mesh -e normal
+vx python bindings/bundle.py build target/mesh/release target/sdk-mesh --revision "$(git rev-parse HEAD)" --features mesh
+vx python bindings/bundle.py verify target/sdk-mesh
+```
+
+The mesh feature includes the geometry-based rig, hair and scatter
+operations. It has no particle, material, render or DCC runtime dependency.
+For a smaller **client** installation, choose the clients independently of
+the compiled **kernel** profile. Each build command needs a new destination.
+
+```sh
+vx python bindings/bundle.py build target/mesh/release target/sdk-native --clients cpp --features mesh --revision "$(git rev-parse HEAD)"
+vx python bindings/bundle.py build target/mesh/release target/sdk-python --clients python --features mesh --revision "$(git rev-parse HEAD)"
+vx python bindings/bundle.py build target/mesh/release target/sdk-node --clients node --features mesh --revision "$(git rev-parse HEAD)"
+```
+
+Build everything with the following commands.
+
+```sh
+vx cargo build -p dcc-compute-cli --locked --release --all-features --target-dir target/full
+vx python bindings/bundle.py build target/full/release target/sdk-full --revision "$(git rev-parse HEAD)" --features mesh particles texture scene motion render media
+vx python bindings/tests/bundle_contract.py target/full/release "$(git rev-parse HEAD)"
+```
+
+Assembly loads the trusted local library and executes the CLI. It checks
+that capability catalogues and expected feature names match and writes
+a new directory. A caller-supplied source revision is provenance metadata.
+It cannot independently prove that a binary came from that commit. File
+sizes and SHA-256 digests detect changes relative to a trusted manifest.
+No binary or plugin is downloaded, registered or published.
+
+| Client | Deploy | Required at runtime |
+| --- | --- | --- |
+| C11 / C++17 | `include`, `lib` and CMake config | Platform library, MSVC import library at Windows link time |
+| Python | `python`, `lib` | Matching Python architecture, standard library ctypes |
+| Node.js | `node`, `bin` | Node.js and the selected CLI executable |
+| CLI or MCP | `bin` | The selected CLI executable, `mcp-serve` for stdio |
+| Rust | Selected workspace crate sources | Link the desired domain crate in the application |
+
+See [the installed usage guide](../bindings/USAGE.md) for exact calls,
+[the ABI](../crates/dcc-compute-cli/include/dcc_compute.h) for ownership,
+[node ports](node-ports.md) for host integration and
+[the extension contract](../examples/extensions/README.md) for trusted
+out-of-process plugins. External image providers are separately installed.
+The SDK contains the job planner only. Use these local developer packages
+on the tested host profile. They do not constitute a published release.
+
+## Typed Rust access
+
+The [Rust example](../crates/dcc-compute-cli/examples/typed-distance.rs)
+uses the domain crate directly, keeping implementation and fixtures shared.
+For a separate Cargo checkout use a path dependency on the desired crate
+under `crates/` and pin the repository revision. The crates are unpublished.
+
+```sh
+vx cargo run --locked -p dcc-compute-cli --no-default-features --features mesh --example typed-distance
+```
+
+## Local measurements
+
+Two clean Windows x64 release target directories with a warm dependency
+cache, one build each. Timing includes the tool launcher. A fresh Python
+3.7.9 process called the same [12-point fold](../examples/mesh/distance.json)
+500 times per library after warm-up. Times include input encoding,
+dispatch, result copy and decoding. Bytes exclude headers and examples.
+
+| Feature profile | Operations | Build | CLI bytes | Library bytes | P50 / P95 | Peak process bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| mesh | 15 | 25.450 s | 2,251,776 | 2,128,384 | 57.3 / 72.6 µs | 21,123,072 |
+| all | 29 | 26.912 s | 3,602,432 | 3,478,528 | 56.3 / 75.1 µs | 21,118,976 |
+
+Use `vx python bindings/tests/benchmark.py LIBRARY mesh distance examples/mesh/distance.json 500`
+to repeat the call measurement. These local values are descriptive.
+The relocation test uses an independent CMake consumer, exercises the
+bundled Python and Node.js snippets, checks a changed file and a mismatched
+profile, and refuses to replace an existing bundle. Linux and Windows run
+in the ordinary PR pipeline. macOS remains opt-in on pull requests.
