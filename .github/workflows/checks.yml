@@ -56,6 +56,8 @@ jobs:
         run: python examples/smoke.py target/release/dcc-compute --features mesh particles texture scene motion render media
       - name: Check the sampled hinge pose against an independent distance oracle
         run: python examples/mesh/check_hinge.py target/release/dcc-compute${{ runner.os == 'Windows' && '.exe' || '' }}
+      - name: Compare particle pressure modes and checkpoint restarts
+        run: python examples/particles/wall_drop.py target/release/${{ runner.os == 'Windows' && 'dcc_compute_cli.dll' || 'libdcc_compute_cli.so' }}
       - name: Compile and run cross-language interop checks (Linux)
         if: runner.os == 'Linux'
         run: |

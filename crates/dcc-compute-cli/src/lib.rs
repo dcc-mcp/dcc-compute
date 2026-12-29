@@ -189,7 +189,7 @@ pub static OPERATIONS: &[Operation] = &[
     ),
     operation!(
         "particles", "particles", "dynamics", "compute_particle_ops__dynamics",
-        "Inspect or step bounded WCSPH particle snapshots with explicit SI units, boundary diagnostics and resumable checkpoints.",
+        "Inspect or advance WCSPH with SI volume, spacing, wall and momentum diagnostics. Signed pressure is experimental. Reuse the returned checkpoint to resume.",
         "particles-dynamics", dcc_compute_particles::dynamics::dynamics,
         ports::Spec::new("source", "particles", ports::Array, "meters", "world", Some("seconds")),
         "particles/dynamics.json"

@@ -53,23 +53,6 @@ pub struct Receipt {
     pub pressures_pa: Vec<f64>,
     pub checkpoint: String,
 }
-fn finite(r: &SphStepReport) -> bool {
-    r.all_finite
-        && [
-            r.density_min_kg_m3,
-            r.density_max_kg_m3,
-            r.density_mean_kg_m3,
-            r.density_rel_error_mean,
-            r.density_rel_error_max,
-            r.boundary_density_rel_error_max,
-            r.total_mass_kg,
-            r.kinetic_energy_j,
-            r.max_boundary_penetration_m,
-        ]
-        .into_iter()
-        .chain(r.total_momentum_kg_m_s)
-        .all(f64::is_finite)
-}
 pub fn dynamics(r: Request) -> Result<Receipt, String> {
     if r.schema_version != 1
         || r.revision.trim().is_empty()
@@ -125,9 +108,6 @@ pub fn dynamics(r: Request) -> Result<Receipt, String> {
             cp.time_s = next;
             cp.state.step(&cp.params, Some(cp.bounds), r.storage)?
         };
-        if !finite(&report) {
-            return Err("nonfinite dynamics result".into());
-        }
         samples.push(report);
     }
     cp.step_index = cp.state.step_index;
