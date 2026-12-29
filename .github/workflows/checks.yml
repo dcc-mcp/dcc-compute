@@ -50,6 +50,8 @@ jobs:
           node-version: '20'
       - name: Exercise a trusted out-of-process extension
         run: python bindings/tests/extension_contract.py target/release/dcc-compute${{ runner.os == 'Windows' && '.exe' || '' }}
+      - name: Relocate selected clients and link independent C and C++ consumers
+        run: python bindings/tests/bundle_contract.py target/release ${{ github.sha }}
       - name: Compile and run cross-language interop checks (Linux)
         if: runner.os == 'Linux'
         run: |
