@@ -141,6 +141,42 @@ oracle on a deterministic grid. Degenerate triangles are skipped and counted
 explicitly. This is a reusable correspondence reference, not a production
 asset-transfer or large-scene performance claim.
 
+### Reused indices and UV transfer
+
+`CorrespondenceIndex::from_snapshot(&snapshot)` adapts the indexed snapshot.
+`CorrespondenceIndex::new` accepts enriched face records. Keep the same index
+for repeated query batches against one immutable revision. Rebuild after edits.
+IDs in `tie_face_ids` escape percent and colon as `%25` and `%3A` before joining
+object and face with `::`. Ambiguity is measured from the final minimum only.
+
+Supply `corner_uvs` with a chart ID for an authored set. A unique match can
+return `interpolated_uv`. Ambiguous, unmapped or missing UV data leave it null.
+For other linear fields the Rust helper `interpolate` takes values in source
+corner order. Do not apply it blindly to encoded color, normalized normals,
+joint palettes or locked weights. No scene data is written.
+
+The SDK accepts at most one million faces, 100,000 queries, eight million BVH
+node visits and 100,000 total returned tie IDs per batch. CLI/ABI/MCP byte
+limits apply separately. Coordinates are bounded to magnitude 1e30.
+Triangles below 1e-30 span or with double area at most 1e-12 times the squared
+longest edge are counted as skipped. Check that count before using a result.
+
+Run `vx cargo run --release --locked -p dcc-compute-mesh --example surface_index -- 100000`
+for a grid with 1,000 individual queries and an analytic point/ID oracle.
+An observed Windows x64 release run, one fresh process per size, gave the
+following results. Working set is the largest OS peak sampled at 5 ms
+intervals during the process, a lower bound especially for the shortest run.
+Build time excludes generating the input. Query time includes result allocation.
+
+| Faces | Build ms | P50 µs | P95 µs | Observed peak MiB | Unexpected hits |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 10,000 | 11.48 | 1.0 | 1.8 | 3.1 | 0 |
+| 100,000 | 200.89 | 2.9 | 5.1 | 79.8 | 0 |
+| 1,000,000 | 3556.50 | 5.3 | 8.2 | 690.5 | 0 |
+
+These are individual measurements on sparse plane triangles before enabling
+the optional UV payload. Re-measure with the target attributes and topology.
+
 ## Library-only kernels
 
 `spatial::sweep_pairs` exposes explicit AABBs/padding for native Rust callers.
