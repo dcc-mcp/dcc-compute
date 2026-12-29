@@ -379,6 +379,43 @@ fn bytes(c: &Clip) -> Result<usize, String> {
         .map_err(|e| e.to_string())
 }
 
+fn dense_time(knots: &[f64], subdivisions: usize, count: usize, i: usize, duration_s: f64) -> f64 {
+    if i + 1 == count {
+        duration_s
+    } else {
+        let index = i / subdivisions;
+        let f = (i % subdivisions) as f64 / subdivisions as f64;
+        knots[index] + f * (knots[index + 1] - knots[index])
+    }
+}
+
+fn dense_interval_within(
+    r: &Request,
+    trial: &Clip,
+    layout: &Layout,
+    knots: &[f64],
+    start_t: f64,
+    end_t: f64,
+) -> bool {
+    let count = (knots.len() - 1) * r.subdivisions + 1;
+    let lo = knots.partition_point(|&t| t < start_t);
+    let hi = knots.partition_point(|&t| t < end_t);
+    for i in (lo * r.subdivisions)..=(hi * r.subdivisions).min(count - 1) {
+        let time = dense_time(knots, r.subdivisions, count, i, r.clip.duration_s);
+        for (a, b) in poses(&r.clip, layout, time)
+            .into_iter()
+            .zip(poses(trial, layout, time))
+        {
+            if distance(a.translation_m, b.translation_m) > r.limits.world_m + 1e-12
+                || angle(a.rotation_xyzw, b.rotation_xyzw).to_degrees() > r.limits.world_deg + 1e-10
+            {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 pub fn reduce(r: Request) -> Result<Report, String> {
     let c = &r.clip;
     let layout = validate(c)?;
@@ -390,37 +427,8 @@ pub fn reduce(r: Request) -> Result<Report, String> {
         return Err("invalid schema, revision or limits".into());
     }
     let mut knots = vec![0., c.duration_s];
-    let mut out = c.clone();
-    let mut removed_keys = BTreeMap::new();
-    let mut errors = vec![0.; c.tracks.len()];
-    let mut input_keys = 0;
-    let mut output_keys = 0;
-    for (k, (source, t)) in c.tracks.iter().zip(&mut out.tracks).enumerate() {
-        input_keys += source.keys.len();
+    for source in &c.tracks {
         knots.extend(source.keys.iter().map(|key| key.time_s));
-        let mut removed = vec![];
-        let mut j = 1;
-        while j + 1 < t.keys.len() {
-            if t.keys[j].protected
-                || (t.interpolation == Interpolation::Step
-                    && t.keys[j - 1].value != t.keys[j].value)
-            {
-                j += 1;
-                continue;
-            }
-            let dropped = t.keys.remove(j);
-            let previous = errors[k];
-            errors[k] = track_bound(source, t);
-            if propagate(c, &layout, &errors).within(r.limits) {
-                removed.push(dropped.id)
-            } else {
-                errors[k] = previous;
-                t.keys.insert(j, dropped);
-                j += 1
-            }
-        }
-        output_keys += t.keys.len();
-        removed_keys.insert(t.id.clone(), removed);
     }
     knots.sort_by(f64::total_cmp);
     knots.dedup();
@@ -428,16 +436,45 @@ pub fn reduce(r: Request) -> Result<Report, String> {
     if count * c.joints.len() > 1_000_000 {
         return Err("dense pose budget exceeded".into());
     }
+    let mut out = c.clone();
+    let mut removed_keys = BTreeMap::new();
+    let mut errors = vec![0.; c.tracks.len()];
+    let mut input_keys = 0;
+    let mut output_keys = 0;
+    for (k, source) in c.tracks.iter().enumerate() {
+        input_keys += source.keys.len();
+        let mut removed = vec![];
+        let mut j = 1;
+        while j + 1 < out.tracks[k].keys.len() {
+            if out.tracks[k].keys[j].protected
+                || (out.tracks[k].interpolation == Interpolation::Step
+                    && out.tracks[k].keys[j - 1].value != out.tracks[k].keys[j].value)
+            {
+                j += 1;
+                continue;
+            }
+            let start_t = out.tracks[k].keys[j - 1].time_s;
+            let end_t = out.tracks[k].keys[j + 1].time_s;
+            let dropped = out.tracks[k].keys.remove(j);
+            let previous = errors[k];
+            errors[k] = track_bound(source, &out.tracks[k]);
+            if propagate(c, &layout, &errors).within(r.limits)
+                && dense_interval_within(&r, &out, &layout, &knots, start_t, end_t)
+            {
+                removed.push(dropped.id)
+            } else {
+                errors[k] = previous;
+                out.tracks[k].keys.insert(j, dropped);
+                j += 1
+            }
+        }
+        output_keys += out.tracks[k].keys.len();
+        removed_keys.insert(out.tracks[k].id.clone(), removed);
+    }
     let mut pos = Vec::new();
     let mut ang = Vec::new();
     for i in 0..count {
-        let index = i / r.subdivisions;
-        let f = (i % r.subdivisions) as f64 / r.subdivisions as f64;
-        let t = if i + 1 == count {
-            c.duration_s
-        } else {
-            knots[index] + f * (knots[index + 1] - knots[index])
-        };
+        let t = dense_time(&knots, r.subdivisions, count, i, c.duration_s);
         for (a, b) in poses(c, &layout, t)
             .into_iter()
             .zip(poses(&out, &layout, t))
