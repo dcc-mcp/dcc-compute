@@ -15,9 +15,20 @@ fn main() {
     let presets = [preset_stone_joint(), preset_brushed_finish()];
     let sizes = [512u32, 1024, 2048];
     let runs = 5usize;
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    assert!(
+        args.is_empty()
+            || (args.len() == 2
+                && presets.iter().any(|p| p.recipe_id == args[0])
+                && sizes.iter().any(|s| s.to_string() == args[1])),
+        "use [preset_id 512|1024|2048]"
+    );
 
     for recipe in &presets {
         for &size in &sizes {
+            if !args.is_empty() && (args[0] != recipe.recipe_id || args[1] != size.to_string()) {
+                continue;
+            }
             let mut times_ms = Vec::with_capacity(runs);
             let mut last = None;
             for _ in 0..runs {
@@ -31,6 +42,10 @@ fn main() {
                 })
                 .expect("preset bake should succeed");
                 times_ms.push(start.elapsed().as_secs_f64() * 1000.0);
+                if let Some(previous) = &last {
+                    let prior: &dcc_compute_texture::BakeReport = previous;
+                    assert_eq!(prior.payload_digest, report.payload_digest);
+                }
                 last = Some(report);
             }
             times_ms.sort_by(|a, b| a.partial_cmp(b).unwrap());

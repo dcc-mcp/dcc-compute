@@ -156,6 +156,14 @@ const CASES: &[Case] = &[
         "media/denoise-plan.json",
         "schema_version",
     ),
+    (
+        "texture",
+        "texture",
+        "pixels",
+        "compute_texture_ops__material_pixels",
+        "texture/pixels.json",
+        "schema_version",
+    ),
     // Each new operation must have a fixture independent of the dispatcher.
 ];
 

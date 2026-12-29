@@ -205,6 +205,11 @@ pub static OPERATIONS: &[Operation] = &[
         "Build a read-only schema-1 job for an installed CPU Blender denoise provider. No file access, process launch or capability assumption.",
         "media-denoise-plan", dcc_compute_media::plan
     ),
+    operation!(
+        "texture", "texture", "pixels", "compute_texture_ops__material_pixels",
+        "Bake a bounded editable recipe into raw row-major material channels. Return the recipe and payload digests alongside the data. No file writes.",
+        "texture-pixels", dcc_compute_texture::bake::pixels
+    ),
 ];
 
 pub fn capabilities() -> Value {
