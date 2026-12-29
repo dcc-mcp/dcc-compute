@@ -964,7 +964,7 @@ fn build_profile(spec: &ProfileSpec) -> Result<BuiltProfile, SweepError> {
             let mut angles = Vec::with_capacity(*samples);
             for k in 0..*samples {
                 let theta = std::f64::consts::TAU * (k as f64) / (*samples as f64);
-                pts.push([theta.cos(), theta.sin()]);
+                pts.push([libm::cos(theta), libm::sin(theta)]);
                 angles.push(theta.to_degrees());
             }
             Ok(BuiltProfile {
@@ -1032,7 +1032,7 @@ fn build_profile(spec: &ProfileSpec) -> Result<BuiltProfile, SweepError> {
                     ));
                 }
                 signed_area += a[0] * b[1] - b[0] * a[1];
-                let mut deg = a[1].atan2(a[0]).to_degrees();
+                let mut deg = libm::atan2(a[1], a[0]).to_degrees();
                 if deg < 0.0 {
                     deg += 360.0;
                 }
@@ -1364,7 +1364,7 @@ fn normalize(v: V) -> V {
 }
 
 fn angle_between(a: V, b: V) -> f64 {
-    dot(a, b).clamp(-1.0, 1.0).acos()
+    libm::acos(dot(a, b).clamp(-1.0, 1.0))
 }
 
 /// Measure twist angle (in degrees) between adjacent normals around the tangent
@@ -1384,7 +1384,7 @@ fn twist_angle_deg(t0: V, n0: V, t1: V, n1: V) -> f64 {
     let n1_proj = normalize(sub(n1, mul(t1, dot(n1, t1))));
     let sin_a = dot(cross(n0_proj, n1_proj), t1);
     let cos_a = dot(n0_proj, n1_proj);
-    sin_a.atan2(cos_a).abs().to_degrees()
+    libm::atan2(sin_a, cos_a).abs().to_degrees()
 }
 
 /// Deterministic FNV-1a 64-bit hex digest over canonical bytes.

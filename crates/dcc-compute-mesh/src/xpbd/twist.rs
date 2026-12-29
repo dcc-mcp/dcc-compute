@@ -27,7 +27,7 @@ pub(crate) fn angle_gradient(
     {
         return Err("undefined projected ribbon width".into());
     }
-    let angle = dot(n, cross(a, b)).atan2(dot(a, b));
+    let angle = libm::atan2(dot(n, cross(a, b)), dot(a, b));
     // Derivatives wrt both widths, then the moving axis. Omitting the
     // latter would introduce a spurious torque for oblique cross sections.
     let ga = mul(cross(n, a), -1. / dot(a, a));
@@ -48,7 +48,7 @@ pub(crate) fn angle_gradient(
 
 pub(crate) fn residual(angle: f64, rest: f64) -> Result<f64, String> {
     let d = angle - rest;
-    let wrapped = d.sin().atan2(d.cos());
+    let wrapped = libm::atan2(libm::sin(d), libm::cos(d));
     if !wrapped.is_finite() || wrapped.abs() >= std::f64::consts::PI - 1e-7 {
         return Err("ambiguous half-turn twist".into());
     }

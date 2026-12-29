@@ -112,6 +112,42 @@ example, built the full CLI and checked the compiled operation examples
 and MCP responses. The mesh example's normal dependency tree contained
 only the mesh and CLI workspace crates plus their registry dependencies.
 
+## Comparing two platforms
+
+From the same committed checkout, run the
+[comparison tool](../bindings/tests/platform_results.py) once per target
+on an extracted, trusted bundle with the CLI. Transfer only the generated
+reports to the comparison machine. Do not commit local output files.
+
+```sh
+python bindings/tests/platform_results.py record SDK_DIRECTORY RESULT.json
+python bindings/tests/platform_results.py compare linux.json windows.json
+python bindings/tests/platform_results.py compare mesh.json full.json --subset
+```
+
+The tool checks the installed inventory, source revision, ABI, feature
+selection, operation catalogue, input fixture fingerprints, positive
+results and refusal envelopes. It removes only manifest-declared volatile
+timings. Exact comparison is the default. An explicit `--absolute` or
+`--relative` threshold affects floating point values only. It cannot
+make different IDs, array order, errors, value types or geometry digests
+match. A nonzero exit means the comparison failed. With `--subset`, the first
+profile must be contained in the second. All of its operation descriptors,
+fixture hashes, results and refusal envelopes are still compared.
+
+A Windows/Linux comparison found three operations with small numerical
+differences in a previous build. The largest was about 3.25e-13. The
+circular sweep's raw geometry digest differed even at a 1e-12 comparison
+threshold. The mesh crate now uses a pinned software math implementation
+for the observed curve profile, bend and twist angles, and ribbon damping.
+JSON decimal decoding also uses `float_roundtrip` at the workspace level.
+Selecting an unrelated solver used to change decoding for fractional
+strand and ribbon coordinates through Cargo feature unification.
+The geometry digest still covers the actual output. A regression test
+freezes the circular example. Rebuild caches when changing backends.
+These controls cannot guarantee identical floating point results for
+arbitrary inputs, architectures, compiler settings or untested operations.
+
 ## Local measurements
 
 Historical measurements at the 29-operation baseline. Two clean Windows x64 release target directories with a warm dependency
