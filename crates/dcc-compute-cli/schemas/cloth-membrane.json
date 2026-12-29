@@ -1,0 +1,380 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "revision": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "state": {
+      "$ref": "#/$defs/state"
+    },
+    "materials": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/fabric"
+      },
+      "minItems": 1,
+      "maxItems": 64
+    },
+    "faces": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/face"
+      },
+      "minItems": 1,
+      "maxItems": 16384
+    },
+    "bends": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/bend"
+      },
+      "minItems": 0,
+      "maxItems": 32768
+    },
+    "motion": {
+      "$ref": "#/$defs/motion"
+    }
+  },
+  "required": ["schema_version", "revision", "state", "materials", "faces", "motion"],
+  "additionalProperties": false,
+  "$defs": {
+    "vec3": {
+      "type": "array",
+      "items": { "type": "number" },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "point": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "position_m": {
+          "$ref": "#/$defs/vec3"
+        },
+        "velocity_m_s": {
+          "$ref": "#/$defs/vec3"
+        }
+      },
+      "required": ["id", "position_m", "velocity_m_s"],
+      "additionalProperties": false
+    },
+    "state": {
+      "type": "object",
+      "properties": {
+        "revision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "step_index": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "time_s": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1000000000
+        },
+        "vertices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/point"
+          },
+          "minItems": 1,
+          "maxItems": 8192
+        }
+      },
+      "required": ["revision", "step_index", "time_s", "vertices"],
+      "additionalProperties": false
+    },
+    "attachment": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "vertex_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "target_m": {
+          "$ref": "#/$defs/vec3"
+        },
+        "velocity_m_s": {
+          "$ref": "#/$defs/vec3"
+        },
+        "spring_n_m": {
+          "anyOf": [
+            {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1000000000000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": ["id", "vertex_id", "target_m"],
+      "additionalProperties": false
+    },
+    "link": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "a": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "b": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "rest_length_m": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "compliance_m_n": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1000000
+        }
+      },
+      "required": ["id", "a", "b", "rest_length_m", "compliance_m_n"],
+      "additionalProperties": false
+    },
+    "plane": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "point_m": {
+          "$ref": "#/$defs/vec3"
+        },
+        "normal": {
+          "$ref": "#/$defs/vec3"
+        },
+        "velocity_m_s": {
+          "$ref": "#/$defs/vec3"
+        },
+        "thickness_m": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1000
+        }
+      },
+      "required": ["id", "point_m", "normal", "thickness_m"],
+      "additionalProperties": false
+    },
+    "motion": {
+      "type": "object",
+      "properties": {
+        "dt_s": {
+          "type": "number",
+          "minimum": 1e-9,
+          "maximum": 0.1
+        },
+        "steps": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 256
+        },
+        "iterations": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64
+        },
+        "gravity_m_s2": {
+          "$ref": "#/$defs/vec3"
+        },
+        "damping_per_s": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "max_kinetic_j": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1000000000000
+        },
+        "max_penetration_m": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1000
+        },
+        "attachments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/attachment"
+          },
+          "minItems": 0,
+          "maxItems": 8192
+        },
+        "loads_n": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/vec3"
+          },
+          "maxProperties": 8192
+        },
+        "links": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/link"
+          },
+          "minItems": 0,
+          "maxItems": 16384
+        },
+        "plane": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/plane"
+            }
+          ]
+        }
+      },
+      "required": ["dt_s", "steps", "iterations", "gravity_m_s2", "damping_per_s", "max_kinetic_j", "max_penetration_m"],
+      "additionalProperties": false
+    },
+    "fabric": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "density_kg_m2": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1000000000000
+        },
+        "warp_n_m": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1000000000000
+        },
+        "weft_n_m": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1000000000000
+        },
+        "shear_n_m": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1000000000000
+        },
+        "grain_rad": {
+          "type": "number",
+          "minimum": -1000000,
+          "maximum": 1000000
+        }
+      },
+      "required": ["id", "density_kg_m2", "warp_n_m", "weft_n_m", "shear_n_m", "grain_rad"],
+      "additionalProperties": false
+    },
+    "face": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "material_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "vertices": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "uv_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "chart_m": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": { "type": "number" },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "minItems": 3,
+          "maxItems": 3
+        }
+      },
+      "required": ["id", "material_id", "vertices", "uv_ids", "chart_m"],
+      "additionalProperties": false
+    },
+    "bend": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "faces": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "stiffness_j": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1000000000000
+        }
+      },
+      "required": ["id", "faces", "stiffness_j"],
+      "additionalProperties": false
+    }
+  }
+}

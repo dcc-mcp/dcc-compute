@@ -29,7 +29,7 @@ Build everything with the following commands.
 
 ```sh
 vx cargo build -p dcc-compute-cli --locked --release --all-features --target-dir target/full
-vx python bindings/bundle.py build target/full/release target/sdk-full --revision "$(git rev-parse HEAD)" --features mesh particles texture scene motion render media
+vx python bindings/bundle.py build target/full/release target/sdk-full --revision "$(git rev-parse HEAD)" --features mesh particles texture scene motion render media cloth
 vx python bindings/tests/bundle_contract.py target/full/release "$(git rev-parse HEAD)"
 ```
 
@@ -69,7 +69,7 @@ vx cargo run --locked -p dcc-compute-cli --no-default-features --features mesh -
 
 ## Local measurements
 
-Two clean Windows x64 release target directories with a warm dependency
+Historical measurements at the 29-operation baseline. Two clean Windows x64 release target directories with a warm dependency
 cache, one build each. Timing includes the tool launcher. A fresh Python
 3.7.9 process called the same [12-point fold](../examples/mesh/distance.json)
 500 times per library after warm-up. Times include input encoding,
@@ -78,7 +78,7 @@ dispatch, result copy and decoding. Bytes exclude headers and examples.
 | Feature profile | Operations | Build | CLI bytes | Library bytes | P50 / P95 | Peak process bytes |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | mesh | 15 | 25.450 s | 2,251,776 | 2,128,384 | 57.3 / 72.6 µs | 21,123,072 |
-| all | 29 | 26.912 s | 3,602,432 | 3,478,528 | 56.3 / 75.1 µs | 21,118,976 |
+| all at the baseline | 29 | 26.912 s | 3,602,432 | 3,478,528 | 56.3 / 75.1 µs | 21,118,976 |
 
 Use `vx python bindings/tests/benchmark.py LIBRARY mesh distance examples/mesh/distance.json 500`
 to repeat the call measurement. These local values are descriptive.

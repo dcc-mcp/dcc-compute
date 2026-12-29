@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "revision": "swatch-r1",
+  "state": {
+    "revision": "swatch-r1",
+    "step_index": 0,
+    "time_s": 0,
+    "vertices": [
+      {
+        "id": "v0",
+        "position_m": [0, 0, 0],
+        "velocity_m_s": [0, 0, 0]
+      },
+      {
+        "id": "v1",
+        "position_m": [1.1, 0, 0],
+        "velocity_m_s": [0, 0, 0]
+      },
+      {
+        "id": "v2",
+        "position_m": [0, 1, 0],
+        "velocity_m_s": [0, 0, 0]
+      }
+    ]
+  },
+  "motion": {
+    "dt_s": 0.001,
+    "steps": 0,
+    "iterations": 3,
+    "gravity_m_s2": [0, -9.81, 0],
+    "damping_per_s": 2,
+    "max_kinetic_j": 200,
+    "max_penetration_m": 1e-7,
+    "attachments": [],
+    "loads_n": {},
+    "links": [],
+    "plane": null
+  },
+  "materials": [
+    {
+      "id": "canvas",
+      "density_kg_m2": 0.24,
+      "warp_n_m": 1600,
+      "weft_n_m": 400,
+      "shear_n_m": 300,
+      "grain_rad": 0
+    }
+  ],
+  "faces": [
+    {
+      "id": "f0",
+      "material_id": "canvas",
+      "vertices": ["v0", "v1", "v2"],
+      "uv_ids": ["uv0", "uv1", "uv2"],
+      "chart_m": [
+        [0, 0],
+        [1, 0],
+        [0, 1]
+      ]
+    }
+  ],
+  "bends": []
+}
