@@ -36,8 +36,11 @@ reordering preserves the oriented face. Reversing a face's index order
 leaves it unresolved. This discrete check cannot infer whether a
 continuous motion crossed a degenerate pose between supplied frames.
 
-The same indexed manifold validation used by mesh editing applies, with
-up to 100,000 vertices and 200,000 triangles. Reject unsupported topology,
+Follow checks winding against the ordered corners of each anchor. If one
+face reverses, anchors on an unchanged neighbor still resolve. Editing
+operations continue to require consistent winding across shared edges.
+Other indexed manifold checks apply to the whole object, with up to
+100,000 vertices and 200,000 triangles. Reject unsupported topology,
 a degenerate current face, invalid timestamps or mismatched topology or
 object IDs at the request boundary. An evaluation accepts 1–65,536
 distinct anchors. The barycentric tolerance is 1e-12 for the sum and

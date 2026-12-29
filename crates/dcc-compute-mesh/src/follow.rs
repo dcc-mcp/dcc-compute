@@ -67,7 +67,7 @@ pub struct Report {
 fn place(
     anchor: Anchor,
     object: &Object,
-    topology: &Topology,
+    points: &[V],
     faces: &BTreeMap<&str, [usize; 3]>,
 ) -> Result<Row, String> {
     let coordinates = Barycentric::new(anchor.barycentric)?;
@@ -98,7 +98,7 @@ fn place(
         };
         return Ok(row);
     }
-    let corners = [a, b, c].map(|i| topology.points[i]);
+    let corners = [a, b, c].map(|i| points[i]);
     let n = cross(sub(corners[1], corners[0]), sub(corners[2], corners[0]));
     let normal = mul(n, 1. / len(n));
     let p = coordinates.interpolate(corners)?;
@@ -123,7 +123,7 @@ pub fn follow(r: Request) -> Result<Report, String> {
     {
         return Err("invalid or stale surface binding, metadata or anchor budget".into());
     }
-    let topology = Topology::new(&r.object, r.unit)?;
+    let points = Topology::anchor_points(&r.object, r.unit)?;
     let faces = r
         .object
         .faces
@@ -148,7 +148,7 @@ pub fn follow(r: Request) -> Result<Report, String> {
         .binding
         .anchors
         .into_iter()
-        .map(|a| place(a, &r.object, &topology, &faces))
+        .map(|a| place(a, &r.object, &points, &faces))
         .collect::<Result<_, _>>()?;
     let attached = rows.iter().filter(|r| r.position_m.is_some()).count();
     Ok(Report {

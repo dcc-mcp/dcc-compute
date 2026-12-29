@@ -16,6 +16,11 @@ pub(crate) fn is_degenerate_triangle(a: V, b: V, c: V) -> bool {
     longest < 1e-15 || len(cross(u, v)) <= 1e-12 * longest * longest
 }
 
+enum WindingCheck {
+    SharedEdges,
+    BoundCorners,
+}
+
 #[derive(Debug)]
 pub(crate) struct Topology {
     pub points: Vec<V>,
@@ -25,6 +30,16 @@ pub(crate) struct Topology {
 impl Topology {
     /// Points are converted to metres. No welding or repair is performed.
     pub fn new(o: &Object, unit: Unit) -> Result<Self, String> {
+        Self::build(o, unit, WindingCheck::SharedEdges)
+    }
+
+    /// Follow checks each binding against its ordered corner IDs. Return only
+    /// the metric positions so no editing caller can use an unoriented index.
+    pub fn anchor_points(o: &Object, unit: Unit) -> Result<Vec<V>, String> {
+        Ok(Self::build(o, unit, WindingCheck::BoundCorners)?.points)
+    }
+
+    fn build(o: &Object, unit: Unit, winding: WindingCheck) -> Result<Self, String> {
         let n = o.vertices.len();
         if !(3..=100000).contains(&n)
             || !(1..=200000).contains(&o.faces.len())
@@ -73,7 +88,9 @@ impl Topology {
                 }
                 if let Some(&other) = adjacent.first() {
                     let t = o.faces[other].vertices;
-                    if (0..3).any(|k| t[k] == i && t[(k + 1) % 3] == j) {
+                    if matches!(winding, WindingCheck::SharedEdges)
+                        && (0..3).any(|k| t[k] == i && t[(k + 1) % 3] == j)
+                    {
                         return Err("inconsistent winding".into());
                     }
                 }
