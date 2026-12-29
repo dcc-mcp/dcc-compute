@@ -1,7 +1,7 @@
 //! MAC velocity advection and conservative tracer fluxes. Stencil offsets
 //! wrap at the periodic box. The support halo is valid for one-cell motion.
 use crate::{
-    grid::{Field, Index, CAP},
+    grid::{Field, Index, CAP, MAX_DENSITY, MAX_TEMPERATURE_DELTA},
     Cell, Request, V,
 };
 
@@ -90,12 +90,18 @@ pub(super) fn tracers(field: &Field, q: &Request) -> Result<Transport, String> {
     let mut result = field.empty_like();
     let h = q.state.voxel_m;
     let dt_h = q.dt_s / h;
-    let mut courant = background_courant(q);
+    let visits = work.len() * CAP;
+    let mut courant = if visits < field.shape.count() {
+        background_courant(q)
+    } else {
+        0.
+    };
     let mut seam = [0.; 3];
     for &t in &work {
         for p in field.shape.points(t) {
             let c = field.get(p);
             let mut outgoing = 0.;
+            let mut balanced_faces = true;
             let mut mass = 0.;
             let mut heat = 0.;
             for k in 0..3 {
@@ -105,6 +111,7 @@ pub(super) fn tracers(field: &Field, q: &Request) -> Result<Transport, String> {
                 let right = field.get(ahead);
                 let a = (field.background[k] + left.velocity[k]) * dt_h;
                 let b = (field.background[k] + c.velocity[k]) * dt_h;
+                balanced_faces &= a == b;
                 outgoing += b.max(0.) + (-a).max(0.);
                 mass += a.max(0.) * left.density + (-b).max(0.) * right.density;
                 heat += a.max(0.) * left.temperature + (-b).max(0.) * right.temperature;
@@ -116,20 +123,27 @@ pub(super) fn tracers(field: &Field, q: &Request) -> Result<Transport, String> {
                 return Err("outgoing tracer Courant number exceeds one".into());
             }
             courant = courant.max(outgoing);
-            result.set(
-                p,
-                Cell {
-                    density: (1. - outgoing) * c.density + mass,
-                    temperature: (1. - outgoing) * c.temperature + heat,
-                    velocity: c.velocity,
-                },
-            )?;
+            let mut next = Cell {
+                density: (1. - outgoing) * c.density + mass,
+                temperature: (1. - outgoing) * c.temperature + heat,
+                velocity: c.velocity,
+            };
+            // Equal opposite face speeds give a convex combination of valid
+            // tracers. Only rounding can exceed their bounds in this case.
+            // Keep the strict check for compressive flow and for input data.
+            if balanced_faces {
+                next.density = next.density.min(MAX_DENSITY);
+                next.temperature = next
+                    .temperature
+                    .clamp(-MAX_TEMPERATURE_DELTA, MAX_TEMPERATURE_DELTA);
+            }
+            result.set(p, next)?;
         }
     }
     Ok(Transport {
         field: result,
         courant,
         seam_mass_kg: seam,
-        visits: work.len() * CAP,
+        visits,
     })
 }

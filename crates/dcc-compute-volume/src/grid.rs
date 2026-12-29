@@ -1,6 +1,9 @@
 //! Four-cell cubic storage blocks on a periodic, axis-aligned lattice.
 use crate::{Cell, GridState, Storage, Tile, Voxel, V};
 
+pub(super) const MAX_DENSITY: f64 = 1e8;
+pub(super) const MAX_TEMPERATURE_DELTA: f64 = 1e6;
+
 pub(crate) type Index = [usize; 3];
 pub(crate) const SIDE: usize = 4;
 pub(crate) const CAP: usize = SIDE * SIDE * SIDE;
@@ -134,9 +137,9 @@ impl Field {
         self.background[axis] + self.get(p).velocity[axis]
     }
     pub fn set(&mut self, p: Index, value: Cell) -> Result<(), String> {
-        if !(0.0..=1e8).contains(&value.density)
+        if !(0.0..=MAX_DENSITY).contains(&value.density)
             || !value.temperature.is_finite()
-            || value.temperature.abs() > 1e6
+            || value.temperature.abs() > MAX_TEMPERATURE_DELTA
             || !crate::valid_vector(value.velocity)
         {
             return Err("invalid or out-of-range voxel value".into());
