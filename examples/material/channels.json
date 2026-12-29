@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "revision": "palette-v1",
+  "material_id": "capsule",
+  "operation": {
+    "mode": "pack",
+    "occlusion": {
+      "texture_id": "ao",
+      "size": [2, 2],
+      "bytes": [255, 200, 100, 0]
+    },
+    "roughness": {
+      "texture_id": "rough",
+      "size": [2, 2],
+      "bytes": [0, 64, 128, 255]
+    },
+    "metallic": {
+      "texture_id": "metal",
+      "size": [2, 2],
+      "bytes": [8, 0, 255, 127]
+    }
+  }
+}

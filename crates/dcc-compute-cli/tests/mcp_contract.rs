@@ -36,6 +36,14 @@ const CASES: &[Case] = &[
         "texture/atlas-pad.json",
         "schema_version",
     ),
+    (
+        "texture",
+        "material",
+        "channels",
+        "compute_material_ops__channels",
+        "material/channels.json",
+        "schema_version",
+    ),
     // Each new operation must have a fixture independent of the dispatcher.
 ];
 
