@@ -16,7 +16,7 @@ the host adapter.
 
 | Issue | Operation and example | Supported result and boundary |
 | --- | --- | --- |
-| [#7](https://github.com/dcc-mcp/dcc-compute/issues/7) | [`mesh decimate`](../examples/mesh/decimate.json) | [Geometry LOD](decimate.md) with boundary and feature locks, ID maps and two-way sampled deviation. Unsupported attributes require explicit transfer. |
+| [#7](https://github.com/dcc-mcp/dcc-compute/issues/7) | [`mesh decimate`](../examples/mesh/decimate.json), [attribute example](../examples/mesh/decimate-attributes.json) | [Geometry LOD](decimate.md) and [optional UV and pose constraints](asset-lod.md). Morphs remain unsupported. |
 | [#10](https://github.com/dcc-mcp/dcc-compute/issues/10) | [`rig bind`](../examples/rig/bind.json) | [Containment and weights](rig-bind.md) for an oriented convex shell and supplied skeleton. Nonconvex character embedding remains open. |
 | [#11](https://github.com/dcc-mcp/dcc-compute/issues/11) | [`mesh contact`](../examples/mesh/contact-swept-vf.json), [`mesh xpbd-step`](../examples/mesh/xpbd-step.json) | [Primitive contact](mesh-contract.md) and a separate [bounded constraint step](xpbd-step.md). Full mesh collision response remains outside the step. |
 | [#12](https://github.com/dcc-mcp/dcc-compute/issues/12) | [`hair strand`](../examples/hair/strand.json) | [Moving attachment and floor](strand.md) in XY. Twist, arbitrary colliders and full hair cards need further work. |

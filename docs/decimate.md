@@ -8,7 +8,9 @@ must satisfy the link test, preserve local orientation and pass full manifold
 validation. Boundary vertices, partition edges, designated feature angles
 and protected edge endpoints are locked. Supply a complete face-to-material
 map or omit it. Authored normals and undeclared vertex or corner fields are
-refused. Use this only for geometry without skin, UV, morph or tangent data.
+refused in this profile. For explicit UV sets, tangent frames and pose
+constraints see the [attribute profile](asset-lod.md). Morphs remain
+unsupported. Both profiles use the same contraction loop.
 
 The new object retains surviving IDs. Removed faces map to null. Collapsed
 vertices follow the survivor map. The target is a floor. A locked, odd or

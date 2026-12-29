@@ -54,6 +54,8 @@ jobs:
         run: python bindings/tests/bundle_contract.py target/release ${{ github.sha }}
       - name: Verify the cookbook against the full CLI and stdio MCP registry
         run: python examples/smoke.py target/release/dcc-compute --features mesh particles texture scene motion render media
+      - name: Check the sampled hinge pose against an independent distance oracle
+        run: python examples/mesh/check_hinge.py target/release/dcc-compute${{ runner.os == 'Windows' && '.exe' || '' }}
       - name: Compile and run cross-language interop checks (Linux)
         if: runner.os == 'Linux'
         run: |
