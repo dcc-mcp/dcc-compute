@@ -189,6 +189,12 @@ pub struct SweptMesh {
     pub normals: Vec<V>,
     pub uvs: Vec<[f64; 2]>,
     pub triangles: Vec<[usize; 3]>,
+    /// Per-triangle corner normals matching `triangles` order (keeps side smooth normals
+    /// strictly separate from flat cap normals without breaking shared watertight indices).
+    pub corner_normals: Vec<[V; 3]>,
+    /// Per-triangle corner UVs matching `triangles` order (uses `u = 1.0` at the closing
+    /// profile seam without duplicating position vertices or breaking provenance).
+    pub corner_uvs: Vec<[[f64; 2]; 3]>,
     pub vertex_provenance: Vec<VertexProvenance>,
     pub face_provenance: Vec<FaceProvenance>,
 }
@@ -200,9 +206,11 @@ pub struct ParametricSourceRecord {
     pub revision: String,
     pub unit: Unit,
     pub is_closed_curve: bool,
+    pub initial_normal: Option<V>,
     pub frame_method: FrameMethod,
     pub cap_start: bool,
     pub cap_end: bool,
+    pub local_collapse_tolerance: Option<f64>,
     pub profile: ProfileSpec,
     pub section_count: usize,
     pub profile_sample_count: usize,
@@ -346,7 +354,11 @@ pub fn sweep_curve(req: &SweepRequest) -> Result<SweepReport, SweepError> {
     }
 
     // Build and validate profile loop.
-    let (profile_pts, profile_angles_deg) = build_profile(&req.profile)?;
+    let profile = build_profile(&req.profile)?;
+    let profile_pts = profile.points;
+    let profile_angles_deg = profile.angles_deg;
+    let profile_is_ccw = profile.is_ccw;
+    let orientation = if profile_is_ccw { 1.0 } else { -1.0 };
     let n_sec = req.sections.len();
     let n_prof = profile_pts.len();
 
@@ -397,24 +409,46 @@ pub fn sweep_curve(req: &SweepRequest) -> Result<SweepReport, SweepError> {
     // Compute per-section unit tangents (using caller override when provided).
     let mut tangents = Vec::with_capacity(n_sec);
     for (i, sec) in req.sections.iter().enumerate() {
-        let raw_t = if let Some(t) = sec.tangent {
-            t
-        } else if i == 0 {
+        let local_dir_raw = if i == 0 {
             seg_tangents[0]
         } else if i == n_sec - 1 {
             seg_tangents[n_sec - 2]
         } else {
             add(seg_tangents[i - 1], seg_tangents[i])
         };
-        let tl = len(raw_t);
-        if !tl.is_finite() || tl <= MIN_TANGENT_LEN_FACTOR {
+        let local_len = len(local_dir_raw);
+        if !local_len.is_finite() || local_len <= MIN_TANGENT_LEN_FACTOR {
             return Err(SweepError::new(
                 SweepErrorCode::NearZeroTangent,
-                format!("near-zero tangent at section '{}'", sec.section_id),
+                format!("near-zero local tangent at section '{}'", sec.section_id),
                 Some(sec.section_id.clone()),
             ));
         }
-        let t_unit = mul(raw_t, 1.0 / tl);
+        let local_dir = mul(local_dir_raw, 1.0 / local_len);
+        let t_unit = if let Some(t) = sec.tangent {
+            let tl = len(t);
+            if !tl.is_finite() || tl <= MIN_TANGENT_LEN_FACTOR {
+                return Err(SweepError::new(
+                    SweepErrorCode::NearZeroTangent,
+                    format!("near-zero tangent at section '{}'", sec.section_id),
+                    Some(sec.section_id.clone()),
+                ));
+            }
+            let u = mul(t, 1.0 / tl);
+            if dot(u, local_dir) <= 0.0 {
+                return Err(SweepError::new(
+                    SweepErrorCode::TangentReversal,
+                    format!(
+                        "tangent override opposes local centerline progression at section '{}'",
+                        sec.section_id
+                    ),
+                    Some(sec.section_id.clone()),
+                ));
+            }
+            u
+        } else {
+            local_dir
+        };
         if i > 0 && dot(tangents[i - 1], t_unit) <= REVERSAL_DOT_THRESHOLD {
             return Err(SweepError::new(
                 SweepErrorCode::TangentReversal,
@@ -478,6 +512,16 @@ pub fn sweep_curve(req: &SweepRequest) -> Result<SweepReport, SweepError> {
                 mul(frame.binormal, pt[1] * sec.radius),
             );
             let p = add(sec.position, offset);
+            if !finite(p) {
+                return Err(SweepError::new(
+                    SweepErrorCode::NonFiniteValue,
+                    format!(
+                        "generated vertex position is non-finite at section '{}' profile index {}",
+                        sec.section_id, k
+                    ),
+                    Some(sec.section_id.clone()),
+                ));
+            }
             vertices.push(p);
             uvs.push([k as f64 / n_prof as f64, v_coord]);
             vertex_provenance.push(VertexProvenance {
@@ -487,7 +531,18 @@ pub fn sweep_curve(req: &SweepRequest) -> Result<SweepReport, SweepError> {
             });
             let expected_r = (pt[0] * pt[0] + pt[1] * pt[1]).sqrt() * sec.radius;
             let actual_r = len(sub(p, sec.position));
-            max_radius_res = max_radius_res.max((actual_r - expected_r).abs());
+            let r_res = (actual_r - expected_r).abs();
+            if !expected_r.is_finite() || !actual_r.is_finite() || !r_res.is_finite() {
+                return Err(SweepError::new(
+                    SweepErrorCode::NonFiniteValue,
+                    format!(
+                        "generated ring radius metric is non-finite at section '{}' profile index {}",
+                        sec.section_id, k
+                    ),
+                    Some(sec.section_id.clone()),
+                ));
+            }
+            max_radius_res = max_radius_res.max(r_res);
         }
     }
 
@@ -501,7 +556,7 @@ pub fn sweep_curve(req: &SweepRequest) -> Result<SweepReport, SweepError> {
             let k_next = (k + 1) % n_prof;
             let dp_dprof = sub(vertices[i * n_prof + k_next], vertices[i * n_prof + k_prev]);
             let dp_ds = sub(vertices[i_next * n_prof + k], vertices[i_prev * n_prof + k]);
-            let raw_n = cross(dp_dprof, dp_ds);
+            let raw_n = mul(cross(dp_dprof, dp_ds), orientation);
             let nl = len(raw_n);
             let n = if nl.is_finite() && nl > 1e-18 {
                 mul(raw_n, 1.0 / nl)
@@ -513,36 +568,73 @@ pub fn sweep_curve(req: &SweepRequest) -> Result<SweepReport, SweepError> {
                     mul(rmf_frames[i].binormal, pt[1]),
                 );
                 let rl = len(r_vec);
-                if rl > 0.0 {
+                if rl.is_finite() && rl > 0.0 {
                     mul(r_vec, 1.0 / rl)
                 } else {
                     rmf_frames[i].normal
                 }
             };
+            if !finite(n) {
+                return Err(SweepError::new(
+                    SweepErrorCode::NonFiniteValue,
+                    format!(
+                        "generated side normal is non-finite at section '{}' profile index {}",
+                        req.sections[i].section_id, k
+                    ),
+                    Some(req.sections[i].section_id.clone()),
+                ));
+            }
             normals.push(n);
         }
     }
 
-    // Assemble outward CCW triangles for side rings.
+    // Assemble outward CCW triangles for side rings with seam-safe corner UVs.
     let mut triangles = Vec::with_capacity((n_sec - 1) * n_prof * 2 + 2 * n_prof);
+    let mut corner_normals = Vec::with_capacity((n_sec - 1) * n_prof * 2 + 2 * n_prof);
+    let mut corner_uvs = Vec::with_capacity((n_sec - 1) * n_prof * 2 + 2 * n_prof);
     let mut face_provenance = Vec::with_capacity((n_sec - 1) * n_prof * 2 + 2 * n_prof);
     for i in 0..(n_sec - 1) {
         let sid_a = &req.sections[i].section_id;
         let sid_b = &req.sections[i + 1].section_id;
+        let v0 = if total_len > 0.0 {
+            rmf_frames[i].arc_length / total_len
+        } else {
+            0.0
+        };
+        let v1 = if total_len > 0.0 {
+            rmf_frames[i + 1].arc_length / total_len
+        } else {
+            0.0
+        };
         for k in 0..n_prof {
             let k_next = (k + 1) % n_prof;
+            let u0 = k as f64 / n_prof as f64;
+            let u1 = (k + 1) as f64 / n_prof as f64;
             let v00 = i * n_prof + k;
             let v01 = i * n_prof + k_next;
             let v10 = (i + 1) * n_prof + k;
             let v11 = (i + 1) * n_prof + k_next;
-            triangles.push([v00, v01, v11]);
+            if profile_is_ccw {
+                triangles.push([v00, v01, v11]);
+                corner_normals.push([normals[v00], normals[v01], normals[v11]]);
+                corner_uvs.push([[u0, v0], [u1, v0], [u1, v1]]);
+                triangles.push([v00, v11, v10]);
+                corner_normals.push([normals[v00], normals[v11], normals[v10]]);
+                corner_uvs.push([[u0, v0], [u1, v1], [u0, v1]]);
+            } else {
+                triangles.push([v00, v11, v01]);
+                corner_normals.push([normals[v00], normals[v11], normals[v01]]);
+                corner_uvs.push([[u0, v0], [u1, v1], [u1, v0]]);
+                triangles.push([v00, v10, v11]);
+                corner_normals.push([normals[v00], normals[v10], normals[v11]]);
+                corner_uvs.push([[u0, v0], [u0, v1], [u1, v1]]);
+            }
             face_provenance.push(FaceProvenance {
                 section_id_a: sid_a.clone(),
                 section_id_b: sid_b.clone(),
                 profile_segment_index: Some(k),
                 is_cap: false,
             });
-            triangles.push([v00, v11, v10]);
             face_provenance.push(FaceProvenance {
                 section_id_a: sid_a.clone(),
                 section_id_b: sid_b.clone(),
@@ -552,49 +644,125 @@ pub fn sweep_curve(req: &SweepRequest) -> Result<SweepReport, SweepError> {
         }
     }
 
-    // Optional start/end caps (kept strictly separate from side smooth normals).
-    if req.cap_start {
-        let center_idx = vertices.len();
-        vertices.push(req.sections[0].position);
-        normals.push(mul(tangents[0], -1.0));
-        uvs.push([0.5, 0.5]);
-        vertex_provenance.push(VertexProvenance {
-            section_id: req.sections[0].section_id.clone(),
-            profile_index: 0,
-            is_cap_center: true,
-        });
-        for k in 0..n_prof {
-            let k_next = (k + 1) % n_prof;
-            triangles.push([center_idx, k_next, k]);
-            face_provenance.push(FaceProvenance {
-                section_id_a: req.sections[0].section_id.clone(),
-                section_id_b: req.sections[0].section_id.clone(),
-                profile_segment_index: Some(k),
-                is_cap: true,
-            });
+    // Optional start/end caps with independent flat cap corner normals.
+    // Use centerline fan only when the profile is star-shaped around the origin;
+    // otherwise triangulate the CCW polygon boundary via ear clipping.
+    if req.cap_start || req.cap_end {
+        let ccw_pts: Vec<[f64; 2]> = if profile_is_ccw {
+            profile_pts.clone()
+        } else {
+            profile_pts.iter().copied().rev().collect()
+        };
+        let map_idx = |ccw_idx: usize| {
+            if profile_is_ccw {
+                ccw_idx
+            } else {
+                n_prof - 1 - ccw_idx
+            }
+        };
+        let use_fan = matches!(req.profile, ProfileSpec::Circle { .. })
+            || is_star_shaped_about_origin(&ccw_pts);
+        let ear_tris = if use_fan {
+            None
+        } else {
+            Some(triangulate_ccw_polygon(&ccw_pts)?)
+        };
+
+        if req.cap_start {
+            let cap_n = mul(tangents[0], -1.0);
+            let sid = &req.sections[0].section_id;
+            if let Some(tris) = &ear_tris {
+                for &[i0, i1, i2] in tris {
+                    let a = map_idx(i0);
+                    let b = map_idx(i2);
+                    let c = map_idx(i1);
+                    triangles.push([a, b, c]);
+                    corner_normals.push([cap_n, cap_n, cap_n]);
+                    corner_uvs.push([uvs[a], uvs[b], uvs[c]]);
+                    face_provenance.push(FaceProvenance {
+                        section_id_a: sid.clone(),
+                        section_id_b: sid.clone(),
+                        profile_segment_index: None,
+                        is_cap: true,
+                    });
+                }
+            } else {
+                let center_idx = vertices.len();
+                vertices.push(req.sections[0].position);
+                normals.push(cap_n);
+                uvs.push([0.5, 0.5]);
+                vertex_provenance.push(VertexProvenance {
+                    section_id: sid.clone(),
+                    profile_index: 0,
+                    is_cap_center: true,
+                });
+                for k in 0..n_prof {
+                    let k_next = (k + 1) % n_prof;
+                    let (a, b) = if profile_is_ccw {
+                        (k_next, k)
+                    } else {
+                        (k, k_next)
+                    };
+                    triangles.push([center_idx, a, b]);
+                    corner_normals.push([cap_n, cap_n, cap_n]);
+                    corner_uvs.push([[0.5, 0.5], uvs[a], uvs[b]]);
+                    face_provenance.push(FaceProvenance {
+                        section_id_a: sid.clone(),
+                        section_id_b: sid.clone(),
+                        profile_segment_index: Some(k),
+                        is_cap: true,
+                    });
+                }
+            }
         }
-    }
-    if req.cap_end {
-        let last = n_sec - 1;
-        let base = last * n_prof;
-        let center_idx = vertices.len();
-        vertices.push(req.sections[last].position);
-        normals.push(tangents[last]);
-        uvs.push([0.5, 0.5]);
-        vertex_provenance.push(VertexProvenance {
-            section_id: req.sections[last].section_id.clone(),
-            profile_index: 0,
-            is_cap_center: true,
-        });
-        for k in 0..n_prof {
-            let k_next = (k + 1) % n_prof;
-            triangles.push([center_idx, base + k, base + k_next]);
-            face_provenance.push(FaceProvenance {
-                section_id_a: req.sections[last].section_id.clone(),
-                section_id_b: req.sections[last].section_id.clone(),
-                profile_segment_index: Some(k),
-                is_cap: true,
-            });
+        if req.cap_end {
+            let last = n_sec - 1;
+            let base = last * n_prof;
+            let cap_n = tangents[last];
+            let sid = &req.sections[last].section_id;
+            if let Some(tris) = &ear_tris {
+                for &[i0, i1, i2] in tris {
+                    let a = base + map_idx(i0);
+                    let b = base + map_idx(i1);
+                    let c = base + map_idx(i2);
+                    triangles.push([a, b, c]);
+                    corner_normals.push([cap_n, cap_n, cap_n]);
+                    corner_uvs.push([uvs[a], uvs[b], uvs[c]]);
+                    face_provenance.push(FaceProvenance {
+                        section_id_a: sid.clone(),
+                        section_id_b: sid.clone(),
+                        profile_segment_index: None,
+                        is_cap: true,
+                    });
+                }
+            } else {
+                let center_idx = vertices.len();
+                vertices.push(req.sections[last].position);
+                normals.push(cap_n);
+                uvs.push([0.5, 0.5]);
+                vertex_provenance.push(VertexProvenance {
+                    section_id: sid.clone(),
+                    profile_index: 0,
+                    is_cap_center: true,
+                });
+                for k in 0..n_prof {
+                    let k_next = (k + 1) % n_prof;
+                    let (a, b) = if profile_is_ccw {
+                        (base + k, base + k_next)
+                    } else {
+                        (base + k_next, base + k)
+                    };
+                    triangles.push([center_idx, a, b]);
+                    corner_normals.push([cap_n, cap_n, cap_n]);
+                    corner_uvs.push([[0.5, 0.5], uvs[a], uvs[b]]);
+                    face_provenance.push(FaceProvenance {
+                        section_id_a: sid.clone(),
+                        section_id_b: sid.clone(),
+                        profile_segment_index: Some(k),
+                        is_cap: true,
+                    });
+                }
+            }
         }
     }
 
@@ -614,6 +782,16 @@ pub fn sweep_curve(req: &SweepRequest) -> Result<SweepReport, SweepError> {
             let p_a = vertices[i * n_prof + k];
             let p_b = vertices[(i + 1) * n_prof + k];
             let rate = dot(sub(p_b, p_a), t_seg) / ds;
+            if !rate.is_finite() {
+                return Err(SweepError::new(
+                    SweepErrorCode::NonFiniteValue,
+                    format!(
+                        "non-finite longitudinal forward rate between '{}' and '{}' at profile index {}",
+                        sid_a, sid_b, k
+                    ),
+                    Some(sid_a.clone()),
+                ));
+            }
             min_forward_rate = min_forward_rate.min(rate);
             if rate < -collapse_tol {
                 local_fold_count += 1;
@@ -647,12 +825,27 @@ pub fn sweep_curve(req: &SweepRequest) -> Result<SweepReport, SweepError> {
         SweepQualityStatus::Clean
     };
 
+    if !total_len.is_finite()
+        || !max_ortho_res.is_finite()
+        || !max_hand_err.is_finite()
+        || !max_radius_res.is_finite()
+        || !min_forward_rate.is_finite()
+    {
+        return Err(SweepError::new(
+            SweepErrorCode::NonFiniteValue,
+            "generated sweep diagnostic metric is non-finite",
+            None,
+        ));
+    }
+
     let mesh = SweptMesh {
         unit: req.unit,
         vertices,
         normals,
         uvs,
         triangles,
+        corner_normals,
+        corner_uvs,
         vertex_provenance,
         face_provenance,
     };
@@ -665,9 +858,11 @@ pub fn sweep_curve(req: &SweepRequest) -> Result<SweepReport, SweepError> {
         revision: req.revision.clone(),
         unit: req.unit,
         is_closed_curve: req.is_closed_curve,
+        initial_normal: req.initial_normal,
         frame_method: req.frame_method,
         cap_start: req.cap_start,
         cap_end: req.cap_end,
+        local_collapse_tolerance: req.local_collapse_tolerance,
         profile: req.profile.clone(),
         section_count: n_sec,
         profile_sample_count: n_prof,
@@ -702,7 +897,13 @@ pub fn sweep_curve(req: &SweepRequest) -> Result<SweepReport, SweepError> {
     })
 }
 
-fn build_profile(spec: &ProfileSpec) -> Result<(Vec<[f64; 2]>, Vec<f64>), SweepError> {
+struct BuiltProfile {
+    points: Vec<[f64; 2]>,
+    angles_deg: Vec<f64>,
+    is_ccw: bool,
+}
+
+fn build_profile(spec: &ProfileSpec) -> Result<BuiltProfile, SweepError> {
     match spec {
         ProfileSpec::Circle { samples } => {
             if *samples < 3 {
@@ -722,7 +923,11 @@ fn build_profile(spec: &ProfileSpec) -> Result<(Vec<[f64; 2]>, Vec<f64>), SweepE
                 pts.push([theta.cos(), theta.sin()]);
                 angles.push(theta.to_degrees());
             }
-            Ok((pts, angles))
+            Ok(BuiltProfile {
+                points: pts,
+                angles_deg: angles,
+                is_ccw: true,
+            })
         }
         ProfileSpec::Polygon { points } => {
             if points.len() < 3 {
@@ -735,10 +940,8 @@ fn build_profile(spec: &ProfileSpec) -> Result<(Vec<[f64; 2]>, Vec<f64>), SweepE
                     None,
                 ));
             }
-            let mut signed_area = 0.0;
-            let mut angles = Vec::with_capacity(points.len());
-            for i in 0..points.len() {
-                let a = points[i];
+            let mut scale = 1.0_f64;
+            for &a in points {
                 if !a[0].is_finite() || !a[1].is_finite() {
                     return Err(SweepError::new(
                         SweepErrorCode::NonFiniteValue,
@@ -746,7 +949,44 @@ fn build_profile(spec: &ProfileSpec) -> Result<(Vec<[f64; 2]>, Vec<f64>), SweepE
                         None,
                     ));
                 }
-                let b = points[(i + 1) % points.len()];
+                scale = scale.max((a[0] * a[0] + a[1] * a[1]).sqrt());
+            }
+            let mut pts = points.clone();
+            let edge_eps = 1e-12 * scale;
+            // Normalize an explicit repeated closing point.
+            if pts.len() >= 2 {
+                let first = pts[0];
+                let last = pts[pts.len() - 1];
+                let dx = first[0] - last[0];
+                let dy = first[1] - last[1];
+                if (dx * dx + dy * dy).sqrt() <= edge_eps {
+                    pts.pop();
+                }
+            }
+            if pts.len() < 3 {
+                return Err(SweepError::new(
+                    SweepErrorCode::CollapsedProfile,
+                    format!(
+                        "polygon profile requires at least 3 unique points, got {}",
+                        pts.len()
+                    ),
+                    None,
+                ));
+            }
+            let mut signed_area = 0.0;
+            let mut angles = Vec::with_capacity(pts.len());
+            for i in 0..pts.len() {
+                let a = pts[i];
+                let b = pts[(i + 1) % pts.len()];
+                let dx = b[0] - a[0];
+                let dy = b[1] - a[1];
+                if (dx * dx + dy * dy).sqrt() <= edge_eps {
+                    return Err(SweepError::new(
+                        SweepErrorCode::CollapsedProfile,
+                        format!("polygon profile has zero-length edge at index {}", i),
+                        None,
+                    ));
+                }
                 signed_area += a[0] * b[1] - b[0] * a[1];
                 let mut deg = a[1].atan2(a[0]).to_degrees();
                 if deg < 0.0 {
@@ -754,16 +994,98 @@ fn build_profile(spec: &ProfileSpec) -> Result<(Vec<[f64; 2]>, Vec<f64>), SweepE
                 }
                 angles.push(deg);
             }
-            if (signed_area * 0.5).abs() <= 1e-12 {
+            if !signed_area.is_finite() || (signed_area * 0.5).abs() <= 1e-12 {
                 return Err(SweepError::new(
                     SweepErrorCode::CollapsedProfile,
                     "polygon profile has near-zero enclosed area",
                     None,
                 ));
             }
-            Ok((points.clone(), angles))
+            Ok(BuiltProfile {
+                points: pts,
+                angles_deg: angles,
+                is_ccw: signed_area > 0.0,
+            })
         }
     }
+}
+
+fn is_star_shaped_about_origin(ccw_pts: &[[f64; 2]]) -> bool {
+    let n = ccw_pts.len();
+    for i in 0..n {
+        let a = ccw_pts[i];
+        let b = ccw_pts[(i + 1) % n];
+        if a[0] * b[1] - b[0] * a[1] <= 1e-12 {
+            return false;
+        }
+    }
+    true
+}
+
+fn cross_2d(o: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+    (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+}
+
+fn point_in_triangle_2d(p: [f64; 2], a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> bool {
+    cross_2d(a, b, p) >= -1e-12 && cross_2d(b, c, p) >= -1e-12 && cross_2d(c, a, p) >= -1e-12
+}
+
+/// Deterministic ear-clipping triangulation for a simple CCW 2D polygon.
+/// Returns triangle index triples into `ccw_pts`.
+fn triangulate_ccw_polygon(ccw_pts: &[[f64; 2]]) -> Result<Vec<[usize; 3]>, SweepError> {
+    let n = ccw_pts.len();
+    if n < 3 {
+        return Err(SweepError::new(
+            SweepErrorCode::CollapsedProfile,
+            "polygon profile requires at least 3 points for cap triangulation",
+            None,
+        ));
+    }
+    let mut rem: Vec<usize> = (0..n).collect();
+    let mut tris = Vec::with_capacity(n - 2);
+    while rem.len() > 3 {
+        let m = rem.len();
+        let mut clipped = false;
+        for j in 0..m {
+            let i_prev = rem[(j + m - 1) % m];
+            let i_curr = rem[j];
+            let i_next = rem[(j + 1) % m];
+            let a = ccw_pts[i_prev];
+            let b = ccw_pts[i_curr];
+            let c = ccw_pts[i_next];
+            if cross_2d(a, b, c) <= 1e-12 {
+                continue;
+            }
+            let contains_other = rem.iter().any(|&idx| {
+                idx != i_prev
+                    && idx != i_curr
+                    && idx != i_next
+                    && point_in_triangle_2d(ccw_pts[idx], a, b, c)
+            });
+            if !contains_other {
+                tris.push([i_prev, i_curr, i_next]);
+                rem.remove(j);
+                clipped = true;
+                break;
+            }
+        }
+        if !clipped {
+            return Err(SweepError::new(
+                SweepErrorCode::CollapsedProfile,
+                "capped polygon profile cannot be validly triangulated",
+                None,
+            ));
+        }
+    }
+    if cross_2d(ccw_pts[rem[0]], ccw_pts[rem[1]], ccw_pts[rem[2]]) <= 1e-12 {
+        return Err(SweepError::new(
+            SweepErrorCode::CollapsedProfile,
+            "capped polygon profile has degenerate residual ear triangle",
+            None,
+        ));
+    }
+    tris.push([rem[0], rem[1], rem[2]]);
+    Ok(tris)
 }
 
 fn initial_normal(t0: V, hint: Option<V>) -> Result<V, SweepError> {
@@ -933,9 +1255,14 @@ fn compare_frames(
         let frenet_step = angle_between(frenet_ns[i], frenet_ns[i + 1]).to_degrees();
         rmf_max_step = rmf_max_step.max(rmf_step);
         frenet_max_step = frenet_max_step.max(frenet_step);
-        let t_step = angle_between(tangents[i], tangents[i + 1]).to_degrees();
-        rmf_twist += (rmf_step - t_step).abs();
-        frenet_twist += (frenet_step - t_step).abs();
+        rmf_twist += twist_angle_deg(
+            tangents[i],
+            rmf[i].normal,
+            tangents[i + 1],
+            rmf[i + 1].normal,
+        );
+        frenet_twist +=
+            twist_angle_deg(tangents[i], frenet_ns[i], tangents[i + 1], frenet_ns[i + 1]);
     }
 
     let mut distances = Vec::with_capacity(sections.len() * profile_pts.len());
@@ -996,6 +1323,26 @@ fn angle_between(a: V, b: V) -> f64 {
     dot(a, b).clamp(-1.0, 1.0).acos()
 }
 
+/// Measure twist angle (in degrees) between adjacent normals around the tangent
+/// by transporting `n0` from `t0` into the tangent plane of `t1`.
+fn twist_angle_deg(t0: V, n0: V, t1: V, n1: V) -> f64 {
+    let v = cross(t0, t1);
+    let c = dot(t0, t1);
+    let n0_tr = if c > -1.0 + 1e-12 {
+        let k = 1.0 / (1.0 + c);
+        let vn = cross(v, n0);
+        let vvn = cross(v, vn);
+        normalize(add(add(n0, vn), mul(vvn, k)))
+    } else {
+        n0
+    };
+    let n0_proj = normalize(sub(n0_tr, mul(t1, dot(n0_tr, t1))));
+    let n1_proj = normalize(sub(n1, mul(t1, dot(n1, t1))));
+    let sin_a = dot(cross(n0_proj, n1_proj), t1);
+    let cos_a = dot(n0_proj, n1_proj);
+    sin_a.atan2(cos_a).abs().to_degrees()
+}
+
 /// Deterministic FNV-1a 64-bit hex digest over canonical bytes.
 fn fnv1a_64_hex(bytes: &[u8]) -> String {
     let mut hash: u64 = 0xcbf29ce484222325;
@@ -1028,6 +1375,11 @@ fn compute_recipe_digest(req: &SweepRequest) -> String {
     buf.push(u8::from(req.is_closed_curve));
     buf.push(u8::from(req.cap_start));
     buf.push(u8::from(req.cap_end));
+    hash_f64(
+        &mut buf,
+        req.local_collapse_tolerance
+            .unwrap_or(DEFAULT_LOCAL_COLLAPSE_TOL),
+    );
     if let Some(n) = req.initial_normal {
         buf.push(1);
         for c in n {
@@ -1092,6 +1444,21 @@ fn compute_geometry_digest(mesh: &SweptMesh) -> String {
     for tri in &mesh.triangles {
         for idx in tri {
             buf.extend_from_slice(&(*idx as u64).to_le_bytes());
+        }
+    }
+    buf.extend_from_slice(&(mesh.corner_normals.len() as u64).to_le_bytes());
+    for cn in &mesh.corner_normals {
+        for n in cn {
+            for c in n {
+                hash_f64(&mut buf, *c);
+            }
+        }
+    }
+    buf.extend_from_slice(&(mesh.corner_uvs.len() as u64).to_le_bytes());
+    for cuv in &mesh.corner_uvs {
+        for uv in cuv {
+            hash_f64(&mut buf, uv[0]);
+            hash_f64(&mut buf, uv[1]);
         }
     }
     fnv1a_64_hex(&buf)

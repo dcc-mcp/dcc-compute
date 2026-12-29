@@ -288,24 +288,25 @@ fn swept_cylinder_passes_mesh_quality_oracle_and_outward_winding() {
         .iter()
         .enumerate()
         .map(|(i, &tri)| {
-            // Verify side triangle geometric winding points outward radially, and assign
-            // flat cap normals to cap corners so smooth side normals do not conflict with caps.
-            let corner_normals = if !report.mesh.face_provenance[i].is_cap {
-                let a = report.mesh.vertices[tri[0]];
-                let b = report.mesh.vertices[tri[1]];
-                let c = report.mesh.vertices[tri[2]];
-                let fn_dir = cross(sub(b, a), sub(c, a));
+            // Verify side triangle geometric winding points outward radially, and pass
+            // returned corner normals unchanged to the oracle for both side and cap faces.
+            let a = report.mesh.vertices[tri[0]];
+            let b = report.mesh.vertices[tri[1]];
+            let c = report.mesh.vertices[tri[2]];
+            let fn_dir = cross(sub(b, a), sub(c, a));
+            let corner_normals = report.mesh.corner_normals[i];
+            if !report.mesh.face_provenance[i].is_cap {
                 let radial = [a[0], a[1], 0.0];
                 assert!(dot(fn_dir, radial) > 0.0, "side face {i} wound inward");
-                [
-                    report.mesh.normals[tri[0]],
-                    report.mesh.normals[tri[1]],
-                    report.mesh.normals[tri[2]],
-                ]
             } else {
-                let cap_n = report.mesh.normals[tri[0]];
-                [cap_n, cap_n, cap_n]
-            };
+                let geo_n = normalize(fn_dir);
+                for cn in corner_normals {
+                    assert!(
+                        dot(cn, geo_n) > 1.0 - 1e-12,
+                        "cap face {i} corner normal {cn:?} opposes geometric normal {geo_n:?}"
+                    );
+                }
+            }
             Face {
                 id: format!("f_{i}"),
                 component_id: Some("taper_body".to_string()),
@@ -439,5 +440,322 @@ fn explicit_refusals_for_unsupported_or_invalid_inputs() {
     assert_eq!(
         sweep_curve(&par_n).unwrap_err().code,
         SweepErrorCode::InvalidInitialNormal
+    );
+}
+
+#[test]
+fn source_record_and_recipe_digest_preserve_initial_normal_and_tolerance() {
+    let mut req = taper_request(false, false, None);
+    req.initial_normal = Some([0.0, 1.0, 0.0]);
+    req.local_collapse_tolerance = None;
+    let default_tol = sweep_curve(&req).unwrap();
+    assert_eq!(
+        default_tol.source_record.initial_normal,
+        Some([0.0, 1.0, 0.0])
+    );
+    assert_eq!(default_tol.source_record.local_collapse_tolerance, None);
+
+    req.local_collapse_tolerance = Some(1e-6);
+    let explicit_default = sweep_curve(&req).unwrap();
+    assert_eq!(
+        explicit_default.source_record.local_collapse_tolerance,
+        Some(1e-6)
+    );
+    assert_eq!(
+        default_tol.source_record.recipe_digest,
+        explicit_default.source_record.recipe_digest
+    );
+
+    req.local_collapse_tolerance = Some(2.0);
+    let strict_tol = sweep_curve(&req).unwrap();
+    assert_eq!(
+        strict_tol.quality_status,
+        SweepQualityStatus::LocalCollapseDetected
+    );
+    assert_ne!(
+        default_tol.source_record.recipe_digest,
+        strict_tol.source_record.recipe_digest
+    );
+}
+
+#[test]
+fn tangent_override_progression_validation() {
+    let mut fwd = taper_request(false, false, None);
+    for s in &mut fwd.sections {
+        s.tangent = Some([0.0, 0.0, 1.0]);
+    }
+    assert!(sweep_curve(&fwd).unwrap().is_clean);
+
+    // All-backward overrides must be rejected even though adjacent overrides agree.
+    let mut all_back = taper_request(false, false, None);
+    for s in &mut all_back.sections {
+        s.tangent = Some([0.0, 0.0, -1.0]);
+    }
+    assert_eq!(
+        sweep_curve(&all_back).unwrap_err().code,
+        SweepErrorCode::TangentReversal
+    );
+
+    // Single backward override must be rejected.
+    let mut one_back = taper_request(false, false, None);
+    one_back.sections[5].tangent = Some([0.0, 0.0, -1.0]);
+    assert_eq!(
+        sweep_curve(&one_back).unwrap_err().code,
+        SweepErrorCode::TangentReversal
+    );
+
+    // Valid forward override at a sharp 90-degree corner.
+    let corner = SweepRequest {
+        schema_version: SWEEP_SCHEMA_VERSION,
+        revision: "sharp-corner-ok".to_string(),
+        unit: Unit::Meters,
+        is_closed_curve: false,
+        initial_normal: Some([0.0, 0.0, 1.0]),
+        frame_method: FrameMethod::RotationMinimizing,
+        cap_start: false,
+        cap_end: false,
+        local_collapse_tolerance: None,
+        profile: ProfileSpec::Circle { samples: 8 },
+        sections: vec![
+            CurveSection {
+                section_id: "s0".into(),
+                position: [0.0, 0.0, 0.0],
+                radius: 0.1,
+                tangent: Some([1.0, 0.0, 0.0]),
+            },
+            CurveSection {
+                section_id: "s1".into(),
+                position: [1.0, 0.0, 0.0],
+                radius: 0.1,
+                tangent: Some([1.0, 1.0, 0.0]),
+            },
+            CurveSection {
+                section_id: "s2".into(),
+                position: [1.0, 1.0, 0.0],
+                radius: 0.1,
+                tangent: Some([0.0, 1.0, 0.0]),
+            },
+        ],
+    };
+    assert!(sweep_curve(&corner).is_ok());
+}
+
+#[test]
+fn rejects_non_finite_generated_geometry_from_overflow() {
+    let req = SweepRequest {
+        schema_version: SWEEP_SCHEMA_VERSION,
+        revision: "overflow-test".to_string(),
+        unit: Unit::Meters,
+        is_closed_curve: false,
+        initial_normal: Some([1.0, 0.0, 0.0]),
+        frame_method: FrameMethod::RotationMinimizing,
+        cap_start: false,
+        cap_end: false,
+        local_collapse_tolerance: None,
+        profile: ProfileSpec::Polygon {
+            points: vec![[2.0, 0.0], [0.0, 2.0], [-2.0, 0.0], [0.0, -2.0]],
+        },
+        sections: vec![
+            CurveSection {
+                section_id: "a".into(),
+                position: [0.0, 0.0, 0.0],
+                radius: 1e308,
+                tangent: None,
+            },
+            CurveSection {
+                section_id: "b".into(),
+                position: [0.0, 0.0, 1.0],
+                radius: 1e308,
+                tangent: None,
+            },
+        ],
+    };
+    assert_eq!(
+        sweep_curve(&req).unwrap_err().code,
+        SweepErrorCode::NonFiniteValue
+    );
+}
+
+#[test]
+fn uv_seam_uses_u_one_without_duplicating_vertices() {
+    let req = SweepRequest {
+        schema_version: SWEEP_SCHEMA_VERSION,
+        revision: "uv-seam-8".to_string(),
+        unit: Unit::Meters,
+        is_closed_curve: false,
+        initial_normal: Some([1.0, 0.0, 0.0]),
+        frame_method: FrameMethod::RotationMinimizing,
+        cap_start: false,
+        cap_end: false,
+        local_collapse_tolerance: None,
+        profile: ProfileSpec::Circle { samples: 8 },
+        sections: vec![
+            CurveSection {
+                section_id: "a".into(),
+                position: [0.0, 0.0, 0.0],
+                radius: 1.0,
+                tangent: None,
+            },
+            CurveSection {
+                section_id: "b".into(),
+                position: [0.0, 0.0, 1.0],
+                radius: 1.0,
+                tangent: None,
+            },
+        ],
+    };
+    let report = sweep_curve(&req).unwrap();
+    assert_eq!(report.mesh.vertices.len(), 16);
+    assert_eq!(report.mesh.vertex_provenance.len(), 16);
+
+    let seam_idx = report
+        .mesh
+        .face_provenance
+        .iter()
+        .position(|p| !p.is_cap && p.profile_segment_index == Some(7))
+        .unwrap();
+    let uvs = report.mesh.corner_uvs[seam_idx];
+    assert!((uvs[0][0] - 0.875).abs() < 1e-12);
+    assert!((uvs[1][0] - 1.0).abs() < 1e-12);
+    assert!((uvs[2][0] - 1.0).abs() < 1e-12);
+}
+
+#[test]
+fn offset_polygon_caps_triangulate_without_inverted_triangles() {
+    let req = SweepRequest {
+        schema_version: SWEEP_SCHEMA_VERSION,
+        revision: "offset-rect".to_string(),
+        unit: Unit::Meters,
+        is_closed_curve: false,
+        initial_normal: Some([1.0, 0.0, 0.0]),
+        frame_method: FrameMethod::RotationMinimizing,
+        cap_start: true,
+        cap_end: true,
+        local_collapse_tolerance: None,
+        profile: ProfileSpec::Polygon {
+            points: vec![[1.0, -0.5], [2.0, -0.5], [2.0, 0.5], [1.0, 0.5]],
+        },
+        sections: vec![
+            CurveSection {
+                section_id: "a".into(),
+                position: [0.0, 0.0, 0.0],
+                radius: 1.0,
+                tangent: None,
+            },
+            CurveSection {
+                section_id: "b".into(),
+                position: [0.0, 0.0, 1.0],
+                radius: 1.0,
+                tangent: None,
+            },
+        ],
+    };
+    let report = sweep_curve(&req).unwrap();
+    assert!(report.is_clean);
+    let cap_faces: Vec<usize> = report
+        .mesh
+        .face_provenance
+        .iter()
+        .enumerate()
+        .filter_map(|(i, p)| p.is_cap.then_some(i))
+        .collect();
+    assert_eq!(cap_faces.len(), 4);
+    for i in cap_faces {
+        let tri = report.mesh.triangles[i];
+        let a = report.mesh.vertices[tri[0]];
+        let b = report.mesh.vertices[tri[1]];
+        let c = report.mesh.vertices[tri[2]];
+        let fn_dir = cross(sub(b, a), sub(c, a));
+        let cn = report.mesh.corner_normals[i][0];
+        assert!(dot(fn_dir, cn) > 0.0, "cap face {i} inverted");
+    }
+}
+
+#[test]
+fn polygon_closing_duplicate_normalized_and_cw_oriented_outward() {
+    let make_req = |points: Vec<[f64; 2]>| SweepRequest {
+        schema_version: SWEEP_SCHEMA_VERSION,
+        revision: "poly-orient".to_string(),
+        unit: Unit::Meters,
+        is_closed_curve: false,
+        initial_normal: Some([1.0, 0.0, 0.0]),
+        frame_method: FrameMethod::RotationMinimizing,
+        cap_start: true,
+        cap_end: true,
+        local_collapse_tolerance: None,
+        profile: ProfileSpec::Polygon { points },
+        sections: vec![
+            CurveSection {
+                section_id: "a".into(),
+                position: [0.0, 0.0, 0.0],
+                radius: 1.0,
+                tangent: None,
+            },
+            CurveSection {
+                section_id: "b".into(),
+                position: [0.0, 0.0, 1.0],
+                radius: 1.0,
+                tangent: None,
+            },
+        ],
+    };
+
+    // Repeated closing point normalized cleanly.
+    let closed_dup = sweep_curve(&make_req(vec![
+        [1.0, 0.0],
+        [0.0, 1.0],
+        [-1.0, 0.0],
+        [0.0, -1.0],
+        [1.0, 0.0],
+    ]))
+    .unwrap();
+    assert_eq!(closed_dup.source_record.profile_sample_count, 4);
+
+    // Adjacent duplicate rejected.
+    assert_eq!(
+        sweep_curve(&make_req(vec![
+            [1.0, 0.0],
+            [1.0, 0.0],
+            [0.0, 1.0],
+            [-1.0, 0.0],
+        ]))
+        .unwrap_err()
+        .code,
+        SweepErrorCode::CollapsedProfile
+    );
+
+    // CW polygon produces outward side and cap winding.
+    let cw = sweep_curve(&make_req(vec![
+        [1.0, 0.0],
+        [0.0, -1.0],
+        [-1.0, 0.0],
+        [0.0, 1.0],
+    ]))
+    .unwrap();
+    for (i, tri) in cw.mesh.triangles.iter().enumerate() {
+        let a = cw.mesh.vertices[tri[0]];
+        let b = cw.mesh.vertices[tri[1]];
+        let c = cw.mesh.vertices[tri[2]];
+        let fn_dir = cross(sub(b, a), sub(c, a));
+        let cn = cw.mesh.corner_normals[i][0];
+        if cw.mesh.face_provenance[i].is_cap {
+            assert!(dot(fn_dir, cn) > 0.0, "CW cap face {i} inverted");
+        } else {
+            let radial = [(a[0] + b[0] + c[0]) / 3.0, (a[1] + b[1] + c[1]) / 3.0, 0.0];
+            assert!(dot(fn_dir, radial) > 0.0, "CW side face {i} wound inward");
+            assert!(dot(cn, radial) > 0.0, "CW side normal {i} points inward");
+        }
+    }
+}
+
+#[test]
+fn planar_quarter_circle_fixed_normal_reports_zero_rmf_twist() {
+    let mut req = quarter_circle_request(0.50, 17, 8);
+    req.initial_normal = Some([0.0, 0.0, 1.0]);
+    let report = sweep_curve(&req).unwrap();
+    assert!(
+        report.baseline_comparison.rmf_total_twist_deg < 1e-9,
+        "expected ~0 twist, got {}",
+        report.baseline_comparison.rmf_total_twist_deg
     );
 }
