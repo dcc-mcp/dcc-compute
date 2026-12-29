@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "revision": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "tile_id": {
+      "type": "integer",
+      "minimum": 1001
+    },
+    "width": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4096
+    },
+    "height": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4096
+    },
+    "radius_px": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4096
+    },
+    "triangles": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "face_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "chart_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "material_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "tile_id": {
+            "type": "integer",
+            "minimum": 1001
+          },
+          "uv": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": { "type": "number" },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "minItems": 3,
+            "maxItems": 3
+          }
+        },
+        "required": ["face_id", "chart_id", "material_id", "tile_id", "uv"],
+        "additionalProperties": false
+      },
+      "minItems": 0,
+      "maxItems": 16384
+    },
+    "rgba": {
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 255
+      },
+      "minItems": 4,
+      "maxItems": 1048576
+    }
+  },
+  "required": ["schema_version", "revision", "tile_id", "width", "height", "radius_px", "triangles", "rgba"],
+  "additionalProperties": false
+}
