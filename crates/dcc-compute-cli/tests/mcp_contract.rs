@@ -93,6 +93,13 @@ fn cli(op: &str, p: &PathBuf) -> String {
 fn feature_profile_catalogue_and_disabled_domain_refusal() {
     let mut s = Server::new();
     s.init("2025-11-25");
+    let unlisted = s.rpc(
+        json!("empty"),
+        "tools/call",
+        json!({"name":"","arguments":{"preset":"stone_joint_v1"}}),
+    );
+    assert_eq!(unlisted["error"]["code"], -32602);
+    assert_eq!(unlisted["error"]["message"], "Unknown tool");
     let l = s.rpc(json!(1), "tools/list", json!({}));
     let tools = l["result"]["tools"].as_array().unwrap();
     let expected_count = (if cfg!(feature = "mesh") { 6 } else { 0 })

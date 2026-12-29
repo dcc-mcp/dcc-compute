@@ -117,7 +117,10 @@ impl Connection {
                 let Some(name) = params.get("name").and_then(Value::as_str) else {
                     return Some(error(id, -32602, "Tool name required"));
                 };
-                let Some(op) = OPERATIONS.iter().find(|op| op.tool == name) else {
+                let Some(op) = OPERATIONS
+                    .iter()
+                    .find(|op| !op.tool.is_empty() && op.tool == name)
+                else {
                     return Some(error(id, -32602, "Unknown tool"));
                 };
                 if !op.enabled() {
