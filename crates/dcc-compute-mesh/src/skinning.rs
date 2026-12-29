@@ -15,7 +15,7 @@ pub struct Joint {
     pub inverse_bind: Transform,
 }
 
-fn transform(m: &Transform, p: V) -> V {
+pub(crate) fn transform(m: &Transform, p: V) -> V {
     m.map(|[x, y, z, w]| dot([x, y, z], p) + w)
 }
 

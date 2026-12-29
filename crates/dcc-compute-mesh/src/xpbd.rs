@@ -5,9 +5,11 @@
 //! penetration depth, and kinetic energy. Unsupported, degenerate, non-finite, or
 //! budget-exceeding configurations return explicit errors rather than partial state.
 
+pub(crate) mod twist;
 use crate::{add, dot, finite, len, mul, sub, Unit, V};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use twist::Twist;
 
 /// Explicit configuration and safety bounds for a deterministic XPBD step.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -132,6 +134,7 @@ fn validate_particles(particles: &[XpbdParticle]) -> Result<BTreeMap<&str, usize
 }
 
 enum ResolvedConstraint {
+    Twist(Twist),
     Distance {
         a: usize,
         b: usize,
@@ -226,13 +229,47 @@ pub fn step_xpbd(
     config: &XpbdConfig,
     gravity_m_s2: V,
 ) -> Result<XpbdStepReport, String> {
+    step_with_twist(particles, constraints, config, gravity_m_s2, &[], 0.)
+}
+
+/// Internal specialization. Resolve angular constraints before the plane
+/// projection, then limit tangential velocity by the solved normal impulse.
+pub(crate) fn step_with_twist(
+    particles: &[XpbdParticle],
+    constraints: &[XpbdConstraint],
+    config: &XpbdConfig,
+    gravity_m_s2: V,
+    twists: &[Twist],
+    friction: f64,
+) -> Result<XpbdStepReport, String> {
     config.validate()?;
+    if !friction.is_finite()
+        || friction < 0.
+        || twists.iter().any(|t| {
+            t.indices.iter().any(|&i| i >= particles.len())
+                || !t.rest_rad.is_finite()
+                || !t.compliance.is_finite()
+                || t.compliance < 0.
+        })
+    {
+        return Err("invalid twist or friction input".into());
+    }
     if !finite(gravity_m_s2) {
         return Err("gravity_m_s2 must be finite".into());
     }
     let index_by_id = validate_particles(particles)?;
     let scale = config.unit.scale();
-    let resolved = resolve_constraints(constraints, &index_by_id, scale)?;
+    let mut resolved = resolve_constraints(constraints, &index_by_id, scale)?;
+    if !twists.is_empty() {
+        let insertion = resolved
+            .iter()
+            .position(|c| matches!(c, ResolvedConstraint::PlaneNonPenetration { .. }))
+            .unwrap_or(resolved.len());
+        resolved.splice(
+            insertion..insertion,
+            twists.iter().copied().map(ResolvedConstraint::Twist),
+        );
+    }
 
     let required_evals = resolved
         .len()
@@ -272,6 +309,9 @@ pub fn step_xpbd(
             for (ci, c) in resolved.iter().enumerate() {
                 evals += 1;
                 match c {
+                    ResolvedConstraint::Twist(twist) => {
+                        twist.project(&mut pos_m, &inv_m, h2, &mut lambda[ci])?
+                    }
                     ResolvedConstraint::Distance {
                         a,
                         b,
@@ -340,12 +380,37 @@ pub fn step_xpbd(
                 vel_m[i] = mul(sub(pos_m[i], prev_pos[i]), 1.0 / h);
             }
         }
+        if friction > 0. {
+            for (constraint, impulse) in resolved.iter().zip(lambda) {
+                let ResolvedConstraint::PlaneNonPenetration {
+                    particle: i,
+                    unit_normal: n,
+                    ..
+                } = constraint
+                else {
+                    continue;
+                };
+                let v = vel_m[*i];
+                let tangent = sub(v, mul(*n, dot(v, *n)));
+                let speed = len(tangent);
+                if speed > 0. && impulse > 0. {
+                    let drop = (friction * impulse * inv_m[*i] / h).min(speed);
+                    vel_m[*i] = sub(v, mul(tangent, drop / speed));
+                }
+            }
+        }
     }
 
+    let mut max_twist_error_rad = 0.0_f64;
     let mut max_distance_error_m = 0.0_f64;
     let mut max_penetration_m = 0.0_f64;
     for c in &resolved {
         match c {
+            ResolvedConstraint::Twist(t) => {
+                let angle = twist::angle_gradient(t.indices.map(|i| pos_m[i]))?.0;
+                max_twist_error_rad =
+                    max_twist_error_rad.max(twist::residual(angle, t.rest_rad)?.abs());
+            }
             ResolvedConstraint::Distance {
                 a,
                 b,
@@ -427,7 +492,9 @@ pub fn step_xpbd(
         max_distance_error_m,
         max_penetration_m,
         kinetic_energy_j,
-        converged: max_distance_error_m <= 1e-4 && max_penetration_m <= config.max_penetration_m,
+        converged: max_twist_error_rad <= 1e-4
+            && max_distance_error_m <= 1e-4
+            && max_penetration_m <= config.max_penetration_m,
         particles: out_particles,
     })
 }

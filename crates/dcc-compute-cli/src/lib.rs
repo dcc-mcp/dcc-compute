@@ -272,6 +272,13 @@ pub static OPERATIONS: &[Operation] = &[
         "hair/strand.json"
     ),
     operation!(
+        "mesh", "hair", "ribbon", "compute_hair_ops__step_ribbon",
+        "Advance a driven 3D hair card with stretch, shear, bend chords, optional signed twist and floor friction. No self or inter-card collision response.",
+        "hair-ribbon", dcc_compute_mesh::ribbon::simulate,
+        ports::Spec::new("rows", "samples", ports::Array, "meters", "world", Some("seconds")),
+        "hair/ribbon.json"
+    ),
+    operation!(
         "motion", "motion", "reduce", "compute_motion_ops__reduce_keys",
         "Reduce editable rigid hierarchy tracks under scalar, local and world motion budgets. Protect events and STEP discontinuities.",
         "motion-reduce", dcc_compute_motion::reduce,

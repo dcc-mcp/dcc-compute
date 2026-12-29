@@ -157,6 +157,14 @@ const CASES: &[Case] = &[
         "schema_version",
     ),
     (
+        "mesh",
+        "hair",
+        "ribbon",
+        "compute_hair_ops__step_ribbon",
+        "hair/ribbon.json",
+        "schema_version",
+    ),
+    (
         "motion",
         "motion",
         "reduce",

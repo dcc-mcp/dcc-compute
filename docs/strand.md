@@ -20,6 +20,9 @@ the last point below the floor is refused. At most 256 particles, 512
 steps, 128 iterations, 16,384 sample rows and four million potential
 constraint evaluations are allowed.
 
+For a width-bearing strip attached to an owner frame, use the separate
+[hair ribbon operation](hair-ribbon.md).
+
 ## Run the fixture
 
 ```sh
