@@ -170,6 +170,11 @@ pub static OPERATIONS: &[Operation] = &[
         "Propose bounded local splits, collapses, flips and projected tangential relaxation on an explicitly selected indexed manifold patch.",
         "mesh-remesh", dcc_compute_mesh::remesh::remesh
     ),
+    operation!(
+        "mesh", "rig", "bind", "compute_rig_ops__bind",
+        "Check a supplied skeleton against a closed convex mesh, return distance and anchored diffusion weights only for strictly interior bones.",
+        "rig-bind", dcc_compute_mesh::rig::bind
+    ),
 ];
 
 pub fn capabilities() -> Value {

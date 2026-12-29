@@ -100,6 +100,14 @@ const CASES: &[Case] = &[
         "mesh/remesh.json",
         "schema_version",
     ),
+    (
+        "mesh",
+        "rig",
+        "bind",
+        "compute_rig_ops__bind",
+        "rig/bind.json",
+        "schema_version",
+    ),
     // Each new operation must have a fixture independent of the dispatcher.
 ];
 
