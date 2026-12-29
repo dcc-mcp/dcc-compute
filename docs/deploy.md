@@ -83,7 +83,9 @@ vx python bindings/tests/source_contract.py
 
 Supply a new destination. The archive contains the workspace, tests,
 examples, bindings, documentation, license and Cargo's versioned vendor
-directories. It records the source revision, dependency license paths
+directories. It also includes the [CI configuration](../.github/workflows/checks.yml)
+referenced by the client documentation. Review the workflow before copying
+it to a different repository. The kit records the source revision, license paths
 and file hashes in `source-kit.json`. Check the **archive digest** against
 a trusted build record before extracting. The internal file list checks
 integrity relative to that manifest. It cannot authenticate a release.
