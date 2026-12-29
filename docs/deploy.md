@@ -112,6 +112,38 @@ example, built the full CLI and checked the compiled operation examples
 and MCP responses. The mesh example's normal dependency tree contained
 only the mesh and CLI workspace crates plus their registry dependencies.
 
+## Verify native development archives
+
+For macOS, run **Compute checks** manually with the `macos_sdk` input
+enabled. Ordinary pull requests retain the Linux and Windows checks.
+The optional step uses the native macOS runner and Python 3.12, builds both
+profiles in separate directories and checks that the library uses an
+`@rpath` install name. The development binaries use ad hoc signatures
+and have no Developer ID signature or notarization.
+
+The resulting Actions artifact expires after one day. It contains two
+tar archives, a machine and revision receipt, generated motion inputs and
+per-call digests. Retain file permissions when extracting a tar archive.
+Use `bundle.json` to confirm the build architecture. A native build does
+not imply support for a second CPU architecture.
+
+To test two trusted local builds with the same checks, run this command
+with Python 3.12, Node.js, CMake and a C/C++ compiler. Supply a fresh output
+path and the full commit that produced both builds.
+
+```sh
+python -B bindings/tests/archive_profiles.py target/full/release target/mesh/release target/verified-sdk \
+  --revision "$(git rev-parse HEAD)" --features mesh particles texture scene motion render media cloth soft-body rigid volume
+```
+
+The check extracts each archive into a new directory, verifies the manifest,
+compiles C and C++ consumers and exercises the CLI, stdio tools, Python
+and Node.js. The archives appear in the requested output directory only
+after the common operations agree and the simulation controls run.
+The `results` digest covers only the canonical per-operation records from
+`platform_results.py`. To compare simulations on another host, record a
+trace using the same `owner-motion.json` as described below.
+
 ## Comparing two platforms
 
 From the same committed checkout, run the
