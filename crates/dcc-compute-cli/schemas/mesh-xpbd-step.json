@@ -1,0 +1,167 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "revision": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "start_s": { "type": "number" },
+    "gravity_m_s2": {
+      "type": "array",
+      "items": { "type": "number" },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "config": {
+      "type": "object",
+      "properties": {
+        "unit": {
+          "type": "string",
+          "enum": ["meters", "centimeters", "millimeters"]
+        },
+        "dt_s": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "max_substeps": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1024
+        },
+        "max_iterations": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4096
+        },
+        "max_constraint_evals": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8000000
+        },
+        "max_penetration_m": {
+          "type": "number",
+          "minimum": 0
+        },
+        "max_kinetic_energy_j": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": ["unit", "dt_s", "max_substeps", "max_iterations", "max_constraint_evals", "max_penetration_m", "max_kinetic_energy_j"],
+      "additionalProperties": false
+    },
+    "particles": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "position": {
+            "type": "array",
+            "items": { "type": "number" },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "velocity": {
+            "type": "array",
+            "items": { "type": "number" },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "inverse_mass": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "required": ["id", "position", "velocity", "inverse_mass"],
+        "additionalProperties": false
+      },
+      "minItems": 1,
+      "maxItems": 65536
+    },
+    "constraints": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "distance"
+              },
+              "a": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "b": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "rest_length_m": {
+                "type": "number",
+                "minimum": 0
+              },
+              "compliance": {
+                "type": "number",
+                "minimum": 0
+              }
+            },
+            "required": ["kind", "a", "b", "rest_length_m", "compliance"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "plane_non_penetration"
+              },
+              "particle": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "plane_point": {
+                "type": "array",
+                "items": { "type": "number" },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              "plane_normal": {
+                "type": "array",
+                "items": { "type": "number" },
+                "minItems": 3,
+                "maxItems": 3
+              },
+              "margin_m": {
+                "type": "number",
+                "minimum": 0
+              },
+              "compliance": {
+                "type": "number",
+                "minimum": 0
+              }
+            },
+            "required": ["kind", "particle", "plane_point", "plane_normal", "margin_m", "compliance"],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "minItems": 0,
+      "maxItems": 65536
+    }
+  },
+  "required": ["schema_version", "revision", "start_s", "gravity_m_s2", "config", "particles", "constraints"],
+  "additionalProperties": false
+}

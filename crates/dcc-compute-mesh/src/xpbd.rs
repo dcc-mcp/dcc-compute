@@ -31,6 +31,12 @@ pub struct XpbdConfig {
 
 impl XpbdConfig {
     pub fn validate(&self) -> Result<(), String> {
+        if self.max_iterations > 4096
+            || self.max_substeps > 1024
+            || self.max_constraint_evals > 8_000_000
+        {
+            return Err("XPBD work limit exceeded".into());
+        }
         if !self.dt_s.is_finite() || self.dt_s <= 0.0 {
             return Err("dt_s must be finite and positive".into());
         }
@@ -191,7 +197,7 @@ fn resolve_constraints(
                     return Err("plane_point and plane_normal must be finite".into());
                 }
                 let n_len = len(*plane_normal);
-                if n_len <= 1e-12 {
+                if !n_len.is_finite() || n_len <= 1e-12 {
                     return Err("degenerate zero-length plane_normal is unsupported".into());
                 }
                 if !margin_m.is_finite() || *margin_m < 0.0 {
@@ -247,6 +253,9 @@ pub fn step_xpbd(
 
     let h = config.dt_s / config.max_substeps as f64;
     let h2 = h * h;
+    if !h2.is_normal() || particles.len().saturating_mul(config.max_substeps) > 8_000_000 {
+        return Err("unrepresentable squared substep or particle update budget".into());
+    }
     let mut evals = 0usize;
 
     for _sub in 0..config.max_substeps {
@@ -307,7 +316,7 @@ pub fn step_xpbd(
                         }
                         let signed_d = dot(sub(pos_m[*particle], *plane_point_m), *unit_normal);
                         let c_val = signed_d - *margin_m;
-                        if c_val >= 0.0 {
+                        if c_val >= 0.0 && lambda[ci] == 0.0 {
                             continue;
                         }
                         let alpha = *compliance / h2;
@@ -386,7 +395,7 @@ pub fn step_xpbd(
     }
 
     let inv_scale = 1.0 / scale;
-    let out_particles = particles
+    let out_particles: Vec<_> = particles
         .iter()
         .enumerate()
         .map(|(i, p)| XpbdParticle {
@@ -397,6 +406,13 @@ pub fn step_xpbd(
         })
         .collect();
 
+    if !max_distance_error_m.is_finite()
+        || out_particles
+            .iter()
+            .any(|p| !finite(p.position) || !finite(p.velocity))
+    {
+        return Err("non-finite XPBD output in source units".into());
+    }
     Ok(XpbdStepReport {
         unit: config.unit,
         dt_s: config.dt_s,
@@ -409,6 +425,93 @@ pub fn step_xpbd(
         converged: max_distance_error_m <= 1e-4 && max_penetration_m <= config.max_penetration_m,
         particles: out_particles,
     })
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct StepRequest {
+    pub schema_version: u32,
+    pub revision: String,
+    pub start_s: f64,
+    pub config: XpbdConfig,
+    pub particles: Vec<XpbdParticle>,
+    pub constraints: Vec<XpbdConstraint>,
+    pub gravity_m_s2: V,
+}
+
+#[derive(Debug, Serialize)]
+pub struct StepReceipt {
+    pub schema_version: u32,
+    pub revision: String,
+    pub start_s: f64,
+    pub end_s: f64,
+    pub state: XpbdStepReport,
+}
+
+pub fn evaluate_step(r: StepRequest) -> Result<StepReceipt, String> {
+    let end_s = r.start_s + r.config.dt_s;
+    if r.schema_version != 1
+        || r.revision.trim().is_empty()
+        || r.revision.len() > 256
+        || !r.start_s.is_finite()
+        || !end_s.is_finite()
+        || end_s <= r.start_s
+        || r.particles.is_empty()
+        || r.particles.len() > 65536
+        || r.constraints.len() > 65536
+        || r.particles.iter().any(|p| p.id.len() > 256)
+    {
+        return Err("invalid XPBD schema, revision, time or state budget".into());
+    }
+    let state = step_xpbd(&r.particles, &r.constraints, &r.config, r.gravity_m_s2)?;
+    Ok(StepReceipt {
+        schema_version: 1,
+        revision: r.revision,
+        start_s: r.start_s,
+        end_s,
+        state,
+    })
+}
+
+#[cfg(test)]
+mod snapshot_tests {
+    use super::*;
+    fn fixture() -> StepRequest {
+        serde_json::from_str(include_str!("../../../examples/mesh/xpbd-step.json")).unwrap()
+    }
+    #[test]
+    fn pendulum_keeps_pin_moves_tip_and_stays_bounded_at_two_rates() {
+        for hz in [60, 120] {
+            let mut r = fixture();
+            r.config.dt_s = 1. / hz as f64;
+            let pin = r.particles[0].clone();
+            let mut lowest = 1_f64;
+            for _ in 0..hz {
+                let next = evaluate_step(r.clone()).unwrap();
+                let s = next.state;
+                assert_eq!(s.particles[0], pin);
+                assert!(s.max_distance_error_m < 1e-6 && s.max_penetration_m < 1e-8);
+                assert!(s.kinetic_energy_j < 4.1);
+                lowest = lowest.min(s.particles[1].position[1]);
+                r.particles = s.particles;
+                r.start_s = next.end_s;
+            }
+            assert!(lowest.abs() < 1e-3 && r.particles[1].position[0] < -0.5);
+        }
+    }
+    #[test]
+    fn refusals_even_without_constraints() {
+        let mut r = fixture();
+        r.constraints.clear();
+        r.config.max_iterations = usize::MAX;
+        assert!(evaluate_step(r.clone()).is_err());
+        r.config.max_iterations = 1;
+        r.config.dt_s = 1e-250;
+        assert!(evaluate_step(r.clone()).is_err());
+        r.start_s = 1e20;
+        r.config.dt_s = 0.001;
+        assert!(evaluate_step(r).is_err());
+    }
 }
 
 #[cfg(test)]
