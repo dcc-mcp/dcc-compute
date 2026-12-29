@@ -1,6 +1,7 @@
 //! Atomic read-only mesh inspection proof. No Motion, DCC, solver or repair dependency.
 //! Ordinary f64 reference predicates, explicit uncertainty; not exact predicates or solid penetration.
 pub mod contact;
+pub mod curve_sweep;
 pub mod reference_projection;
 pub mod scene;
 pub mod spatial;
@@ -326,7 +327,7 @@ fn default_checks() -> Vec<Check> {
 pub enum CoordinateSpace {
     World,
 }
-#[derive(Debug, Copy, Clone, Deserialize, Serialize)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Unit {
     Meters,
