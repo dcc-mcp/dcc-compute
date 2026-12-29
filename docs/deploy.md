@@ -148,6 +148,35 @@ freezes the circular example. Rebuild caches when changing backends.
 These controls cannot guarantee identical floating point results for
 arbitrary inputs, architectures, compiler settings or untested operations.
 
+## Comparing multi-step simulations
+
+The [trajectory check](../bindings/tests/trajectory_results.py) exercises
+22 longer scenarios through the existing [fabric](../examples/cloth/drape.py),
+[solid](../examples/soft-body/block.py), [rigid](../examples/rigid/chain.py),
+[volume](../examples/volume/plume.py) and [ribbon](../examples/hair/ribbon_control.py)
+controls. Supply full libraries built from the same source commit. Run
+`prepare` **once**. Copy the resulting input to both machines. Run
+`record` on each machine and bring the two records together for comparison.
+
+```sh
+python bindings/tests/trajectory_results.py prepare motion.json
+python bindings/tests/trajectory_results.py record LIBRARY motion.json HOST.json
+python bindings/tests/trajectory_results.py compare windows.json linux.json
+```
+
+A record contains the catalogue fingerprint and a pair of SHA-256
+fingerprints per call, computed over sorted, compact UTF-8 JSON. Input and
+output are checked separately so an inconsistent initial condition cannot
+be mistaken for a solver change. Neither timings nor presentation rounding
+are used in this comparison. Retain the original inputs for diagnosis.
+
+In particular, generating the owner motion independently with two host
+math libraries can change the submitted transforms. The shared control
+file prevents that difference. The cloth bend readout, rigid spin update
+and deformable damping use the same software math as the short controls.
+The soft-body example uses an accurate sum for its reported mean height.
+The example's averaging step is outside the simulation kernel.
+
 ## Local measurements
 
 Historical measurements at the 29-operation baseline. Two clean Windows x64 release target directories with a warm dependency

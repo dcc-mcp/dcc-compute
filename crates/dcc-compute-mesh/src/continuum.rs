@@ -331,7 +331,7 @@ fn update(
     };
     let mut input = Vec::with_capacity(mass.len());
     let mut constraints = setup.constraints.clone();
-    let decay = (-dt * motion.damping_per_s).exp();
+    let decay = libm::exp(-dt * motion.damping_per_s);
     for (i, v) in state.vertices.iter().enumerate() {
         let mut p = XpbdParticle {
             id: v.id.clone(),

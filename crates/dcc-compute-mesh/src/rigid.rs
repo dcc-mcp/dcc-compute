@@ -62,7 +62,8 @@ impl Piece {
         if speed == 0. {
             return;
         }
-        let (sn, cs) = (0.5 * dt * speed).sin_cos();
+        let half_angle = 0.5 * dt * speed;
+        let (sn, cs) = (libm::sin(half_angle), libm::cos(half_angle));
         let u = mul(self.angular_velocity_rad_s, sn / speed);
         let [x, y, z, w] = self.rotation_xyzw;
         let v = [x, y, z];

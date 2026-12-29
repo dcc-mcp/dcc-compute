@@ -107,7 +107,7 @@ fn material_axes(uv: [[f64; 2]; 3], angle: f64) -> Result<(V, V, f64), String> {
         let v = (a * y - c * x) / det;
         [-u - v, u, v]
     };
-    let (s, cos) = angle.sin_cos();
+    let (s, cos) = (libm::sin(angle), libm::cos(angle));
     Ok((weights(cos, s), weights(-s, cos), 0.5 * det.abs()))
 }
 
@@ -309,7 +309,7 @@ impl<'a> Patch<'a> {
             let b = &self.triangles[j];
             let u = a.normal(points);
             let v = b.normal(points);
-            let angle_rad = len(cross(u, v)).atan2(dot(u, v));
+            let angle_rad = libm::atan2(len(cross(u, v)), dot(u, v));
             let diff = sub(u, v);
             let energy = 0.5 * hinge.stiffness_j * dot(diff, diff);
             energy_j += energy;
