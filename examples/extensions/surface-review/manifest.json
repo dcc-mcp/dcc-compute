@@ -1,0 +1,19 @@
+{
+  "protocol": "dcc-compute/stdio-1",
+  "plugin": "example.surface_review",
+  "version": 1,
+  "operation": "route_for_review",
+  "entry": "main.py",
+  "read_only": true,
+  "input": {
+    "revision": "string",
+    "query_ids": "string[]",
+    "statuses": "string[]"
+  },
+  "output": {
+    "revision": "string",
+    "accepted": "string[]",
+    "review": "string[]",
+    "unmapped": "string[]"
+  }
+}
