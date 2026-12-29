@@ -47,6 +47,8 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '20'
+      - name: Exercise a trusted out-of-process extension
+        run: python bindings/tests/extension_contract.py target/release/dcc-compute${{ runner.os == 'Windows' && '.exe' || '' }}
       - name: Compile and run cross-language interop checks (Linux)
         if: runner.os == 'Linux'
         run: |
