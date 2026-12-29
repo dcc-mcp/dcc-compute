@@ -126,6 +126,14 @@ const CASES: &[Case] = &[
     ),
     (
         "mesh",
+        "rig",
+        "fit-skin",
+        "compute_rig_ops__fit_skin",
+        "rig/fit-skin.json",
+        "schema_version",
+    ),
+    (
+        "mesh",
         "hair",
         "strand",
         "compute_hair_ops__step_rooted_strand",

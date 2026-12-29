@@ -34,6 +34,10 @@ pub(crate) fn round_trip(a: &Transform, b: &Transform) -> f64 {
         .fold(0., f64::max)
 }
 
+pub(crate) fn posed_point(joint: &Joint, world: &Transform, point: V) -> V {
+    transform(world, transform(&joint.inverse_bind, point))
+}
+
 /// Keep the original joint order. Hosts choose how to validate their weight rows.
 pub(crate) fn blend(
     joints: &[Joint],
@@ -44,8 +48,10 @@ pub(crate) fn blend(
     let mut result = [0.; 3];
     for (i, weight) in weights {
         if weight > 0. {
-            let local = transform(&joints[i].inverse_bind, point);
-            result = add(result, mul(transform(&world[i], local), weight));
+            result = add(
+                result,
+                mul(posed_point(&joints[i], &world[i], point), weight),
+            );
         }
     }
     result

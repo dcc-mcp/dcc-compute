@@ -244,6 +244,13 @@ pub static OPERATIONS: &[Operation] = &[
         "rig/verify-skin.json"
     ),
     operation!(
+        "mesh", "rig", "fit-skin", "compute_rig_ops__fit_skin",
+        "Fit nonnegative normalized weights on a supplied joint palette and training poses. Return locked rows and unmet optimality tolerance explicitly. Use separate observations for validation.",
+        "rig-fit-skin", dcc_compute_mesh::rig::fit::fit_skin,
+        ports::Spec::new("vertices", "rows", ports::Array, "/unit", "world", Some("seconds")),
+        "rig/fit-skin.json"
+    ),
+    operation!(
         "mesh", "hair", "strand", "compute_hair_ops__step_rooted_strand",
         "Sample a rooted planar strand with XPBD stretch and optional bend chords against a Y floor. No twist or arbitrary contact.",
         "hair-strand", dcc_compute_mesh::strand::simulate,

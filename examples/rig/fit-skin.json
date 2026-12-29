@@ -1,0 +1,115 @@
+{
+  "schema_version": 1,
+  "revision": "twist-control-v1",
+  "unit": "centimeters",
+  "object_id": "sleeve",
+  "joints": [
+    {
+      "id": "root",
+      "parent": null,
+      "bind": [
+        [1, 0, 0, 0],
+        [0, 1, 0, 0],
+        [0, 0, 1, 0]
+      ],
+      "inverse_bind": [
+        [1, 0, 0, 0],
+        [0, 1, 0, 0],
+        [0, 0, 1, 0]
+      ]
+    },
+    {
+      "id": "elbow",
+      "parent": "root",
+      "bind": [
+        [1, 0, 0, 100],
+        [0, 1, 0, 0],
+        [0, 0, 1, 0]
+      ],
+      "inverse_bind": [
+        [1, 0, 0, -100],
+        [0, 1, 0, 0],
+        [0, 0, 1, 0]
+      ]
+    }
+  ],
+  "vertices": [
+    {
+      "id": "tip",
+      "position": [120, 10, 0],
+      "influences": [
+        {
+          "joint_id": "elbow",
+          "weight": 1
+        }
+      ]
+    },
+    {
+      "id": "fold",
+      "position": [100, 20, 0],
+      "influences": [
+        {
+          "joint_id": "root",
+          "weight": 0.5
+        },
+        {
+          "joint_id": "elbow",
+          "weight": 0.5
+        }
+      ]
+    },
+    {
+      "id": "base",
+      "position": [0, 0, 10],
+      "influences": [
+        {
+          "joint_id": "root",
+          "weight": 1
+        }
+      ]
+    }
+  ],
+  "training": [
+    {
+      "pose_id": "quarter-turn",
+      "time_s": 0.5,
+      "posed_joints": [
+        {
+          "joint_id": "elbow",
+          "world": [
+            [1, 0, 0, 100],
+            [0, 0, -1, 0],
+            [0, 1, 0, 0]
+          ]
+        },
+        {
+          "joint_id": "root",
+          "world": [
+            [1, 0, 0, 0],
+            [0, 1, 0, 0],
+            [0, 0, 1, 0]
+          ]
+        }
+      ],
+      "observed": [
+        {
+          "id": "base",
+          "position": [0, 0, 10]
+        },
+        {
+          "id": "tip",
+          "position": [120, 0, 10]
+        },
+        {
+          "id": "fold",
+          "position": [100, 5, 15]
+        }
+      ]
+    }
+  ],
+  "locked_vertex_ids": [
+    "base"
+  ],
+  "regularization_m": 0.001,
+  "gap_tolerance_m2": 1e-12
+}

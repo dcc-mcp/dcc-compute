@@ -3,7 +3,8 @@
 Use `rig verify-skin` for **one measured world-space pose**. The call
 keeps the authored bind and the observations separate. It neither proposes
 a skeleton nor tests whether a skeleton is inside a mesh. Use [rig bind](rig-bind.md)
-for the separate convex containment and weight experiment.
+for the separate convex containment and weight experiment. Use
+[rig fit-skin](pose-fit.md) to compare proposed weights on a copy.
 
 ```sh
 vx cargo run --locked -p dcc-compute-cli --no-default-features --features mesh -- rig verify-skin examples/rig/verify-skin.json
