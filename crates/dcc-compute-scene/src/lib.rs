@@ -78,7 +78,7 @@ pub struct DependencyIndex {
     unknown: Vec<Edge>,
 }
 fn valid(x: &str) -> bool {
-    !x.trim().is_empty() && x.len() <= 256
+    !x.trim().is_empty() && x.chars().take(257).count() <= 256
 }
 
 fn reachable(graph: &Graph, seeds: &BTreeSet<usize>) -> BTreeSet<usize> {
@@ -292,6 +292,14 @@ mod tests {
     use super::*;
     fn fixture() -> Request {
         serde_json::from_str(include_str!("../../../examples/scene/impact.json")).unwrap()
+    }
+    #[test]
+    fn schema_counts_unicode_characters() {
+        let mut q = fixture();
+        q.revision = "材".repeat(256);
+        assert!(impact(q.clone()).is_ok());
+        q.revision.push('料');
+        assert!(impact(q).is_err());
     }
     #[test]
     fn diamond_reverse_direction_and_same_content() {
