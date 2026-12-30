@@ -86,3 +86,22 @@ append `--node ABSOLUTE_NODE_EXECUTABLE`. For a version 2 native guest use
 `--native`. Only explicitly reviewed code should run. The host does not
 sandbox a guest or install an executable. Source examples and the pin
 format are in `examples/extensions/README.md` in the full repository.
+
+## Reviewed mesh file jobs
+
+When `bundle.json` lists `lod_worker`, the package includes the file worker,
+`python/dcc_lod_job.py` and host examples under `examples/maya` and
+`examples/blender`. Use the same Python search path as in the client example.
+Run a trusted worker with a review-enabled request and a new report path
+outside the SDK directory.
+
+```python
+from dcc_lod_job import execute
+
+receipt = execute(bundle / info["lod_worker"], request_path, report_path)
+```
+
+A failed review can leave a diagnostic report. Treat the job as successful
+only when the call returns an accepted receipt. Keep executable selection
+under the control of the host application. The examples do not install
+plug-ins or provide the host applications.

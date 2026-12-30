@@ -22,6 +22,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   checks:
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -72,7 +73,7 @@ jobs:
       - name: Verify the offline Rust source kit after relocation
         env:
           RUSTUP_TOOLCHAIN: 1.98.1
-        run: python bindings/tests/source_contract.py
+        run: python -B bindings/tests/source_contract.py ${{ runner.os == 'Linux' && '--output target/verified-source' || '' }}
       - name: Relocate selected clients and link independent C and C++ consumers
         run: python bindings/tests/bundle_contract.py target/release ${{ github.sha }}
       - name: Verify the cookbook against the full CLI and stdio MCP registry
@@ -123,6 +124,55 @@ jobs:
           python bindings/tests/node_contract.py target/release/dcc_compute_cli.dll
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python bindings/tests/parity.py target/release/dcc_compute_cli.dll target/release/dcc-compute.exe target/release/parity.exe
+      - name: Build isolated mesh SDK and reviewed job worker
+        run: |
+          cargo +1.98.1 build --locked --release -p dcc-compute-cli --no-default-features --features mesh --target-dir target/mesh
+          cargo +1.98.1 build --locked --release -p dcc-compute-mesh --example lod_worker --target-dir target/mesh
+      - name: Verify installed SDK clients and reviewed file jobs for both profiles
+        timeout-minutes: 15
+        run: >-
+          python -B bindings/tests/archive_profiles.py target/release target/mesh/release target/verified-sdk
+          --revision ${{ github.sha }} --features mesh particles texture scene motion render media cloth soft-body rigid volume
+          --lod-worker target/mesh/release/examples/lod_worker${{ runner.os == 'Windows' && '.exe' || '' }}
+      - name: Upload verified native SDKs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dcc-compute-sdk-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+          path: |
+            target/verified-sdk/*.tar.gz
+            target/verified-sdk/owner-motion.json
+            target/verified-sdk/trajectories.json
+            target/verified-sdk/verification.json
+            target/verified-sdk/SHA256SUMS
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - name: Upload verified offline Rust SDK
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dcc-compute-sdk-source-${{ github.sha }}
+          path: |
+            target/verified-source/dcc-compute-source.zip
+            target/verified-source/SHA256SUMS
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+  sdk-delivery:
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: dcc-compute-sdk-*-${{ github.sha }}
+          path: target/downloaded
+          digest-mismatch: error
+      - name: Check downloaded archives, file hashes, platforms and source revision
+        run: python3 -B bindings/tests/verify_delivery.py target/downloaded --revision ${{ github.sha }}
+
   macos:
     if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:macos')
     runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.macos_sdk && inputs.macos_arch == 'x86_64' && 'macos-15-intel' || 'macos-15' }}
@@ -154,6 +204,8 @@ jobs:
           test "$(python -c 'import platform; print(platform.machine())')" = "$SDK_ARCH"
           cargo +1.98.1 build --locked --release -p dcc-compute-cli --all-features --target-dir target/full
           cargo +1.98.1 build --locked --release -p dcc-compute-cli --no-default-features --features mesh --target-dir target/mesh
+          cargo +1.98.1 build --locked --release -p dcc-compute-mesh --example lod_worker --target-dir target/mesh
+          test "$(lipo -archs target/mesh/release/examples/lod_worker)" = "$SDK_ARCH"
           for profile in full mesh; do
             lib="target/$profile/release/libdcc_compute_cli.dylib"
             test "$(lipo -archs "$lib")" = "$SDK_ARCH"
@@ -167,7 +219,8 @@ jobs:
             codesign --verify "$lib"
           done
           python -B bindings/tests/archive_profiles.py target/full/release target/mesh/release target/verified-sdk \
-            --revision "$GITHUB_SHA" --features mesh particles texture scene motion render media cloth soft-body rigid volume
+            --revision "$GITHUB_SHA" --features mesh particles texture scene motion render media cloth soft-body rigid volume \
+            --lod-worker target/mesh/release/examples/lod_worker
       - name: Retain tested development bundles
         if: github.event_name == 'workflow_dispatch' && inputs.macos_sdk
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -175,6 +228,7 @@ jobs:
           name: dcc-compute-macos-${{ env.SDK_ARCH }}-${{ github.sha }}
           path: |
             target/verified-sdk/*.tar.gz
+            target/verified-sdk/SHA256SUMS
             target/verified-sdk/owner-motion.json
             target/verified-sdk/trajectories.json
             target/verified-sdk/verification.json

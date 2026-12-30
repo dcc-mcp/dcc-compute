@@ -1,4 +1,5 @@
 """Check the archive produced from the current committed tree in a new directory."""
+import argparse
 import io
 import json
 import os
@@ -49,7 +50,7 @@ def verify_doc_links(root, records):
             target.resolve(strict=True).relative_to(root)
 
 
-def verify(path):
+def verify(path, compile_tests=False):
     with tempfile.TemporaryDirectory() as moved:
         work = Path(moved)
         # The caller supplies only the archive this process generated.
@@ -74,16 +75,31 @@ def verify(path):
             cwd=str(root), env=env))
         for p in info["packages"]:
             Path(p["manifest_path"]).resolve().relative_to(root.resolve())
+        if compile_tests:
+            env["CARGO_TARGET_DIR"] = str(work / "build")
+            subprocess.run(["cargo", "test", "--frozen", "-p", "dcc-compute-mesh",
+                            "--test", "lod_review"], cwd=root, env=env, timeout=300, check=True)
         assert not (empty / "registry" / "src").exists()
         print("Verified relocated workspace, file inventory and offline metadata")
         return manifest
 
 
 def main():
-    with tempfile.TemporaryDirectory() as folder:
-        output = Path(folder) / "source kit.zip"
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, help="Retain the kit after an offline build and test")
+    target = parser.parse_args().output
+    if not __debug__:
+        raise RuntimeError("Source checks require Python assertions")
+    if target:
+        if target.exists() or target.is_symlink():
+            raise FileExistsError(target)
+        target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target.parent if target else None) as folder:
+        ready = Path(folder) / "source kit"
+        ready.mkdir()
+        output = ready / "dcc-compute-source.zip"
         summary = source_kit.build(output)
-        manifest = verify(output)
+        manifest = verify(output, compile_tests=bool(target))
         assert len(manifest["files"]) == summary["files"]
         assert manifest["source_revision"] == summary["revision"]
         try:
@@ -92,6 +108,12 @@ def main():
             pass
         else:
             raise AssertionError("Overwrote an existing source kit")
+        if target:
+            checksum = "{}  {}\n".format(summary["sha256"], output.name)
+            (ready / "SHA256SUMS").write_bytes(checksum.encode("ascii"))
+            if target.exists() or target.is_symlink():
+                raise FileExistsError(target)
+            ready.rename(target)
 
 
 if __name__ == "__main__":

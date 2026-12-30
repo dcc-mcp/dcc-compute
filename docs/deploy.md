@@ -117,6 +117,70 @@ only the mesh and CLI workspace crates plus their registry dependencies.
 
 ## Verify native development archives
 
+On pull requests and pushes to `main`, **Compute checks** builds both the
+full and mesh-only SDK on Linux and Windows x64. Download the matching
+`dcc-compute-sdk-<OS>-X64-<revision>` artifact and the optional
+`dcc-compute-sdk-source-<revision>` offline Rust kit from the same run.
+The revision identifies the checkout that was tested. On a pull request
+this is the test merge commit. These development artifacts expire after
+one day. The workflow creates no release tag.
+
+The `sdk-delivery` job downloads all three artifacts. It checks archive
+completeness, sizes, SHA-256 hashes, platform, ABI, features, executable
+permissions and the source revision. It matches each operation and example
+to its recorded checks, then compares the synthetic result fingerprints
+and simulation traces across Linux and Windows. The comparison is exact
+for these controls. It reads the packaged files without launching the downloaded
+executables. To repeat this verification, unpack each Actions artifact
+under its original artifact name, then run
+`python -B bindings/tests/verify_delivery.py DIRECTORY --revision COMMIT`.
+Use a trusted workflow run to obtain checksums. A manifest alone provides
+no proof of origin.
+
+Before upload, both native archives are unpacked in a fresh location.
+The checks use their own fixtures, Python and Node.js modules, executables,
+headers and libraries. The panel test compares a reviewed file job with
+the CLI, Python, Node.js, C++ and stdio MCP. It covers skinning, two UV
+sets, a morph, adaptive sampling, an unreachable budget, invalid inputs,
+overwrite protection, worker timeouts and a request larger than the CLI input limit.
+The source kit is compiled and tested offline with an empty Cargo home.
+
+### Optional host checks
+
+For local file jobs, build the worker with the same toolchain and revision
+as the SDK. Add `--lod-worker WORKER` to `bindings/bundle.py build` for
+a mesh-enabled package that includes Python. The regular CI archives
+include the worker and the three host examples. Minimal client packages
+can omit them.
+
+When the hosts are installed, run both examples in fresh batch processes
+with the root of an unpacked trusted SDK. Each test compares the returned
+mesh report against the installed library and checks the scene inventory.
+The Maya test also creates a synthetic skinned panel in a temporary scene,
+exports both triangles and editable quads, then reloads both FBX files.
+It requires the Maya FBX plugin. Only use a new batch process.
+
+```sh
+mayapy -B bindings/tests/host_lod.py -- maya SDK_DIRECTORY
+blender -b --factory-startup --disable-autoexec --python-exit-code 1 --python bindings/tests/host_lod.py -- blender SDK_DIRECTORY
+```
+
+With both hosts installed, pass the Blender executable to the Maya test
+to check the same two FBX files in a second host before temporary cleanup.
+
+```sh
+mayapy -B bindings/tests/host_lod.py -- maya SDK_DIRECTORY --blender BLENDER_EXECUTABLE
+```
+
+For this panel the test checks polygon boundaries and winding, two UV sets,
+skin weights, one morph and all 25 frames. The position limit is 0.001 mm
+and the absolute UV and weight limits are 1e-6. Runtime triangles must
+match exactly. Editable quads may use different internal diagonals in
+each host. The test reports the number of source triangles changed by
+that tessellation. Use the triangle export when exact diagonals matter.
+
+### Optional macOS build
+
 For macOS, run **Compute checks** manually with `macos_sdk` enabled.
 Choose `arm64` for Apple Silicon or `x86_64` for Intel in `macos_arch`.
 Each run targets one architecture. Each target has its own concurrency
@@ -142,9 +206,14 @@ with Python 3.12, Node.js, CMake and a C/C++ compiler. Supply a fresh output
 path and the full commit that produced both builds.
 
 ```sh
+vx cargo build --locked --release -p dcc-compute-mesh --example lod_worker --target-dir target/mesh
 python -B bindings/tests/archive_profiles.py target/full/release target/mesh/release target/verified-sdk \
-  --revision "$(git rev-parse HEAD)" --features mesh particles texture scene motion render media cloth soft-body rigid volume
+  --revision "$(git rev-parse HEAD)" --features mesh particles texture scene motion render media cloth soft-body rigid volume \
+  --lod-worker target/mesh/release/examples/lod_worker
 ```
+
+Append `.exe` to the worker name on Windows. Omit `--lod-worker` to
+test a library and CLI bundle without the optional file-job client.
 
 The check extracts each archive into a new directory, verifies the manifest,
 compiles C and C++ consumers and exercises the CLI, stdio tools, Python

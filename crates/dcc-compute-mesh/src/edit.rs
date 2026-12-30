@@ -12,6 +12,14 @@ pub(crate) fn validate(o: &Object, unit: Unit, materials: &Materials) -> Result<
     if o.faces.len() > 2048 || o.vertices.len() > 2048 {
         return Err("bounded edit limit of 2048 vertices and faces".into());
     }
+    validate_fields(o, unit, materials)
+}
+
+pub(crate) fn validate_fields(
+    o: &Object,
+    unit: Unit,
+    materials: &Materials,
+) -> Result<Topology, String> {
     if o.faces.iter().any(|f| f.corner_normals.is_some()) {
         return Err("authored corner normals require a separate transfer policy".into());
     }
@@ -32,6 +40,7 @@ pub(crate) fn locked(
     materials: &Materials,
     protected: &[[String; 2]],
     feature_deg: f64,
+    lock_boundary: bool,
 ) -> Result<BTreeSet<String>, String> {
     if !feature_deg.is_finite()
         || !(0.0..=180.).contains(&feature_deg)
@@ -55,7 +64,7 @@ pub(crate) fn locked(
                     || materials.get(&f.id) != materials.get(&g.id)
                     || angle > feature_deg
             }
-            _ => true,
+            _ => lock_boundary,
         };
         if protect {
             indices.extend([a, b])
@@ -147,7 +156,7 @@ pub struct Deviation {
     pub reverse_m: f64,
     pub max_m: f64,
 }
-fn samples([a, b, c]: Tri) -> [V; 7] {
+pub(crate) fn samples([a, b, c]: Tri) -> [V; 7] {
     [
         a,
         b,
@@ -198,19 +207,8 @@ pub struct SampleStats {
     pub max_m: f64,
 }
 
-impl SampleStats {
-    pub(crate) fn unchanged(faces: usize) -> Self {
-        Self {
-            samples: 14 * faces,
-            identical_samples: 14 * faces,
-            p95_m: 0.,
-            max_m: 0.,
-        }
-    }
-}
-
-/// Exact triangle matches contribute seven zero distances. Charge the full
-/// target size for each remaining point even if the nearest test exits early.
+/// Brute-force oracle for the indexed deviation tests.
+#[cfg(test)]
 pub(crate) fn sample_stats(
     a: &[Tri],
     b: &[Tri],

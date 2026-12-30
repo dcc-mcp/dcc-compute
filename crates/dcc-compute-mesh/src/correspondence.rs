@@ -112,9 +112,7 @@ pub struct CorrespondenceReport {
 #[derive(Debug, Clone)]
 struct FaceRecord {
     face: CorrespondenceFace,
-    min: V,
-    max: V,
-    centroid: V,
+    bounds: Bounds,
     normal: V,
     key: String,
 }
@@ -205,11 +203,194 @@ fn point_aabb_distance(point: V, min: V, max: V) -> f64 {
     squared.sqrt()
 }
 
-fn compare_key(a: &FaceRecord, b: &FaceRecord) -> std::cmp::Ordering {
-    a.key.cmp(&b.key)
+#[derive(Debug, Clone, Copy)]
+struct Bounds {
+    min: V,
+    max: V,
+    centroid: V,
+}
+impl Bounds {
+    fn new([a, b, c]: crate::Tri) -> Self {
+        Self {
+            min: min3(a, b, c),
+            max: max3(a, b, c),
+            centroid: std::array::from_fn(|i| (a[i] + b[i] + c[i]) / 3.),
+        }
+    }
 }
 
-fn build_node(indices: &mut [usize], faces: &[FaceRecord], nodes: &mut Vec<BvhNode>) -> usize {
+/// Unfiltered nearest-surface searches over validated triangles. Shares the
+/// correspondence tree and its deterministic partition order, without IDs or ties.
+pub(crate) struct DistanceIndex {
+    nodes: Vec<BvhNode>,
+}
+
+impl DistanceIndex {
+    pub(crate) fn new(triangles: &[crate::Tri]) -> Self {
+        let bounds: Vec<_> = triangles.iter().copied().map(Bounds::new).collect();
+        let mut indices: Vec<_> = (0..triangles.len()).collect();
+        let mut nodes = Vec::new();
+        build_node(&mut indices, &bounds, &mut nodes);
+        Self { nodes }
+    }
+
+    /// Refit the same indexed triangles after deformation, keeping leaf
+    /// membership stable. Children always follow their parent in storage.
+    pub(crate) fn refit(&mut self, triangles: &[crate::Tri]) {
+        for i in (0..self.nodes.len()).rev() {
+            let node = &self.nodes[i];
+            let (lo, hi) = if let (Some(l), Some(r)) = (node.left, node.right) {
+                let (a, b) = (&self.nodes[l], &self.nodes[r]);
+                (
+                    std::array::from_fn(|k| a.min[k].min(b.min[k])),
+                    std::array::from_fn(|k| a.max[k].max(b.max[k])),
+                )
+            } else {
+                let mut lo = [f64::INFINITY; 3];
+                let mut hi = [f64::NEG_INFINITY; 3];
+                for &f in &node.faces {
+                    for p in triangles[f] {
+                        for k in 0..3 {
+                            lo[k] = lo[k].min(p[k]);
+                            hi[k] = hi[k].max(p[k]);
+                        }
+                    }
+                }
+                (lo, hi)
+            };
+            self.nodes[i].min = lo;
+            self.nodes[i].max = hi;
+        }
+    }
+
+    /// Stop early only if a witness already satisfies the requested cutoff.
+    pub(crate) fn distance(
+        &self,
+        triangles: &[crate::Tri],
+        p: V,
+        cutoff: f64,
+        work: &mut usize,
+    ) -> Result<f64, &'static str> {
+        self.witness(triangles, p, cutoff, work).map(|hit| hit.0)
+    }
+    pub(crate) fn witness(
+        &self,
+        triangles: &[crate::Tri],
+        p: V,
+        cutoff: f64,
+        work: &mut usize,
+    ) -> Result<(f64, usize), &'static str> {
+        let mut face = 0;
+        let mut best = f64::INFINITY;
+        // The tree is bisected by face count and the edit domain has at most 200k faces.
+        let mut stack = [0usize; 32];
+        let mut top = 1;
+        let bound = |i: usize| point_aabb_distance(p, self.nodes[i].min, self.nodes[i].max);
+        while top > 0 {
+            top -= 1;
+            let index = stack[top];
+            let node = &self.nodes[index];
+            *work = work
+                .checked_sub(1 + node.faces.len())
+                .ok_or("work_budget")?;
+            if bound(index) > best {
+                continue;
+            }
+            if let (Some(a), Some(b)) = (node.left, node.right) {
+                let (near, far) = if bound(a) <= bound(b) { (a, b) } else { (b, a) };
+                stack[top] = far;
+                stack[top + 1] = near;
+                top += 2;
+            } else {
+                for &f in &node.faces {
+                    let distance = crate::point_tri(p, triangles[f]);
+                    if distance < best {
+                        best = distance;
+                        face = f;
+                    }
+                    if best <= cutoff {
+                        return Ok((best, face));
+                    }
+                }
+            }
+        }
+        Ok((best, face))
+    }
+}
+
+/// Per-solve overlap queries for a changing topology. A deleted slot can
+/// retain its conservative box, but cannot contribute a narrow-phase hit.
+pub(crate) struct EditableIndex {
+    tree: DistanceIndex,
+    parent: Vec<usize>,
+    leaf: Vec<usize>,
+}
+impl EditableIndex {
+    pub(crate) fn new(triangles: &[crate::Tri]) -> Self {
+        let tree = DistanceIndex::new(triangles);
+        let mut parent = vec![0; tree.nodes.len()];
+        let mut leaf = vec![0; triangles.len()];
+        for (i, n) in tree.nodes.iter().enumerate() {
+            if let (Some(l), Some(r)) = (n.left, n.right) {
+                parent[l] = i;
+                parent[r] = i;
+            }
+            for &f in &n.faces {
+                leaf[f] = i;
+            }
+        }
+        Self { tree, parent, leaf }
+    }
+    pub(crate) fn grow(&mut self, slot: usize, triangle: crate::Tri) {
+        let b = Bounds::new(triangle);
+        let mut i = self.leaf[slot];
+        loop {
+            let node = &mut self.tree.nodes[i];
+            if (0..3).all(|k| node.min[k] <= b.min[k] && b.max[k] <= node.max[k]) {
+                break;
+            }
+            for k in 0..3 {
+                node.min[k] = node.min[k].min(b.min[k]);
+                node.max[k] = node.max[k].max(b.max[k]);
+            }
+            if i == 0 {
+                break;
+            }
+            i = self.parent[i];
+        }
+    }
+    pub(crate) fn overlap(
+        &self,
+        t: crate::Tri,
+        eps: f64,
+        work: &mut usize,
+        mut test: impl FnMut(usize) -> bool,
+    ) -> Result<bool, &'static str> {
+        let b = Bounds::new(t);
+        let mut stack = [0usize; 32];
+        let mut top = 1;
+        while top > 0 {
+            top -= 1;
+            let node = &self.tree.nodes[stack[top]];
+            *work = work
+                .checked_sub(1 + node.faces.len())
+                .ok_or("work_budget")?;
+            if (0..3).any(|k| node.max[k] + eps < b.min[k] || b.max[k] + eps < node.min[k]) {
+                continue;
+            }
+            if let (Some(l), Some(r)) = (node.left, node.right) {
+                stack[top] = l;
+                stack[top + 1] = r;
+                top += 2;
+            } else if node.faces.iter().copied().any(&mut test) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}
+
+fn build_node(indices: &mut [usize], faces: &[Bounds], nodes: &mut Vec<BvhNode>) -> usize {
     let node_index = nodes.len();
     nodes.push(BvhNode {
         min: [f64::INFINITY; 3],
@@ -231,7 +412,7 @@ fn build_node(indices: &mut [usize], faces: &[FaceRecord], nodes: &mut Vec<BvhNo
 
     if indices.len() <= LEAF_SIZE {
         let mut leaf_faces = indices.to_vec();
-        leaf_faces.sort_unstable_by(|&a, &b| compare_key(&faces[a], &faces[b]));
+        leaf_faces.sort_unstable();
         nodes[node_index] = BvhNode {
             min,
             max,
@@ -254,7 +435,7 @@ fn build_node(indices: &mut [usize], faces: &[FaceRecord], nodes: &mut Vec<BvhNo
     indices.sort_unstable_by(|&a, &b| {
         faces[a].centroid[axis]
             .total_cmp(&faces[b].centroid[axis])
-            .then_with(|| faces[a].key.cmp(&faces[b].key))
+            .then(a.cmp(&b))
     });
     let split = indices.len() / 2;
     let (left_indices, right_indices) = indices.split_at_mut(split);
@@ -312,19 +493,11 @@ fn make_face(face: CorrespondenceFace) -> Result<Option<FaceRecord>, String> {
         return Ok(None);
     }
     let normal = normalize(face.normal.unwrap_or(area)).ok_or("invalid face normal")?;
-    let min = min3(a, b, c);
-    let max = max3(a, b, c);
-    let centroid = [
-        (a[0] + b[0] + c[0]) / 3.,
-        (a[1] + b[1] + c[1]) / 3.,
-        (a[2] + b[2] + c[2]) / 3.,
-    ];
+    let bounds = Bounds::new(face.vertices);
     let key = identity(&face);
     Ok(Some(FaceRecord {
         face,
-        min,
-        max,
-        centroid,
+        bounds,
         normal,
         key,
     }))
@@ -338,7 +511,8 @@ impl SurfaceIndex {
         let root = if indices.is_empty() {
             None
         } else {
-            Some(build_node(&mut indices, &faces, &mut nodes))
+            let bounds: Vec<_> = faces.iter().map(|f| f.bounds).collect();
+            Some(build_node(&mut indices, &bounds, &mut nodes))
         };
         Self { faces, nodes, root }
     }

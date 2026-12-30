@@ -1,15 +1,25 @@
-"""Run after compiling the native library, CLI and consumer.cpp."""
+"""Check source clients or an explicitly selected, unpacked SDK."""
+import argparse
 import json
 import subprocess
 import sys
 from pathlib import Path
 
 here = Path(__file__).resolve().parent
-sys.path.insert(0, str(here.parent / "python"))
-from dcc_compute import Compute
+parser = argparse.ArgumentParser(description=__doc__)
+for name in ("library", "cli", "cpp"):
+    parser.add_argument(name, type=Path)
+parser.add_argument("--sdk", type=Path, help="Read both client modules and examples from this SDK")
+options = parser.parse_args()
+clients = options.sdk.resolve(strict=True) if options.sdk else here.parent
+examples = (clients if options.sdk else here.parents[1]) / "examples"
+sys.path.insert(0, str(clients / "python"))
+import dcc_compute
 
-library, cli, cpp = (str(Path(p).resolve(strict=True)) for p in sys.argv[1:4])
-sdk = Compute(library)
+if Path(dcc_compute.__file__).resolve() != clients / "python/dcc_compute.py":
+    raise RuntimeError("Loaded a Python client outside the selected SDK")
+cli, cpp = (str(p.resolve(strict=True)) for p in (options.cli, options.cpp))
+sdk = dcc_compute.Compute(options.library)
 
 
 def run(cmd, payload=None, status=0):
@@ -21,7 +31,7 @@ def run(cmd, payload=None, status=0):
     return json.loads(p.stdout or p.stderr)
 
 
-node = ["node", str(here / "consumer.mjs"), cli]
+node = ["node", str(here / "consumer.mjs"), str(clients / "node/dcc_compute.mjs"), cli]
 manifest = run([cli, "capabilities"])["report"]
 assert sdk.capabilities() == manifest == run(node)
 assert run([cpp], {"command": "capabilities"})["report"] == manifest
@@ -29,7 +39,7 @@ names = [(op["domain"], op["command"]) for op in manifest["operations"]]
 assert len(set(names)) == len(names)
 for op in manifest["operations"]:
     domain, command = op["domain"], op["command"]
-    path = here.parents[1] / "examples" / op["example"]
+    path = examples / op["example"]
     source = path.read_bytes()
     for args, ok in [(json.loads(source), True), ({}, False)]:
         expected = run([cli, domain, command, "-"], args, 0 if ok else 2)
