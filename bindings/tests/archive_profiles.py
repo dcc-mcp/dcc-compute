@@ -53,18 +53,24 @@ def exercise(build, name, features, revision, work, output, cmake, lod_worker):
         tar.extractall(moved.parent, filter="data")
     if bundle.verify(moved) != original:
         raise ValueError("Relocated SDK differs from original")
-    manifest = json.loads((moved / "capabilities.json").read_bytes())
-    cli, library = moved / original["cli"], moved / original["library"]
-    consumers = bundle_contract.native(cmake, moved, work, manifest)
-    run(TESTS / "parity.py", library, cli, consumers["example_cpp"], "--sdk", moved)
-    run(bundle.ROOT / "examples" / "smoke.py", cli, "--features", *features,
-        "--examples", moved / "examples")
-    if lod_worker is not None:
-        run(TESTS / "lod_contract.py", moved, consumers["example_cpp"])
+    library = exercise_clients(moved, original, work, cmake)
     record = platform_results.record(moved)
     summary = platform_results.receipt(record)
     summary.update(archive=archive.name, **bundle.file_record(archive))
     return summary, record, library
+
+
+def exercise_clients(moved, original, work, cmake):
+    """Link real consumers and run the fixtures from the installed archive."""
+    manifest = json.loads((moved / "capabilities.json").read_bytes())
+    cli, library = moved / original["cli"], moved / original["library"]
+    consumers = bundle_contract.native(cmake, moved, work, manifest)
+    run(TESTS / "parity.py", library, cli, consumers["example_cpp"], "--sdk", moved)
+    run(bundle.ROOT / "examples" / "smoke.py", cli, "--features", *original["features"],
+        "--examples", moved / "examples")
+    if original.get("lod_worker"):
+        run(TESTS / "lod_contract.py", moved, consumers["example_cpp"])
+    return library
 
 
 def assemble(full, mesh, output, revision, features, cmake, lod_worker=None):

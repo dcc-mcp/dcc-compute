@@ -44,13 +44,14 @@ def check_inventory(manifest, names, read):
             raise ValueError("Changed SDK member: " + path)
 
 
-def check_source(directory, revision):
+def check_source(directory, revision, version=None):
     name = "dcc-compute-source.zip"
     check_files(directory, {name})
     with ZipFile(directory / name) as kit:
         prefix = "dcc-compute/"
         manifest = json.loads(kit.read(prefix + "source-kit.json"))
         if (manifest["format"] != 1 or manifest["source_revision"] != revision
+                or (version is not None and manifest.get("sdk_version") != version)
                 or not manifest["dependencies"] or "Cargo.lock" not in manifest["files"]):
             raise ValueError("Unexpected source kit")
         names = kit.namelist()
@@ -83,7 +84,7 @@ def compare_profiles(left, right):
                 raise ValueError(f"Cross-platform mismatch in {kind} profile {field}")
 
 
-def check_native(directory, revision, platform, machine):
+def check_native(directory, revision, platform, machine, version=None):
     prefix = f"dcc-compute-{platform}-{machine}"
     profiles = {"full": prefix, "mesh": prefix + "-mesh"}
     expected = {name + ".tar.gz" for name in profiles.values()}
@@ -113,6 +114,7 @@ def check_native(directory, revision, platform, machine):
             manifest = json.loads(read("bundle.json"))
             check_inventory(manifest, names, read)
             if (manifest["format"] != 1 or manifest["source_revision"] != revision
+                    or (version is not None and manifest.get("sdk_version") != version)
                     or manifest["platform"] != platform or manifest["machine"] != machine
                     or manifest["abi_version"] != 1 or manifest["operations"] != item["operations"]
                     or manifest["features"] != (["mesh"] if kind == "mesh" else sorted(FULL_FEATURES))
@@ -139,20 +141,32 @@ def check_native(directory, revision, platform, machine):
 FULL_FEATURES = "mesh particles texture scene motion render media cloth soft-body rigid volume".split()
 
 
+def verify(root, revision, version=None):
+    """Return only the five archives covered by the delivery checks."""
+    profiles, trajectories = [], []
+    archives = {}
+    for runner, platform, machine in (("Linux", "linux", "x86_64"), ("Windows", "win32", "AMD64")):
+        directory = root / f"dcc-compute-sdk-{runner}-X64-{revision}"
+        checked = check_native(directory, revision, platform, machine, version)
+        profiles.append(checked)
+        for kind, entry in checked.items():
+            archives[f"{runner.lower()}-x86_64-{kind}.tar.gz"] = directory / entry["archive"]
+        trajectories.append(directory / "trajectories.json")
+    compare_profiles(*profiles)
+    trajectory_results.compare(*trajectories)
+    source = root / f"dcc-compute-sdk-source-{revision}"
+    check_source(source, revision, version)
+    archives["source-offline.zip"] = source / "dcc-compute-source.zip"
+    print("Both native profiles on both platforms and the offline source kit verified")
+    return archives
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--revision", required=True)
     args = parser.parse_args()
-    profiles, trajectories = [], []
-    for runner, platform, machine in (("Linux", "linux", "x86_64"), ("Windows", "win32", "AMD64")):
-        directory = args.directory / f"dcc-compute-sdk-{runner}-X64-{args.revision}"
-        profiles.append(check_native(directory, args.revision, platform, machine))
-        trajectories.append(directory / "trajectories.json")
-    compare_profiles(*profiles)
-    trajectory_results.compare(*trajectories)
-    check_source(args.directory / f"dcc-compute-sdk-source-{args.revision}", args.revision)
-    print("Both native profiles on both platforms and the offline source kit verified")
+    verify(args.directory, args.revision)
 
 
 if __name__ == "__main__":

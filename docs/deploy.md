@@ -115,6 +115,53 @@ example, built the full CLI and checked the compiled operation examples
 and MCP responses. The mesh example's normal dependency tree contained
 only the mesh and CLI workspace crates plus their registry dependencies.
 
+## SDK releases
+
+The [Releases page](https://github.com/dcc-mcp/dcc-compute/releases)
+provides five archives and `SHA256SUMS` per stable tag. Files start with
+`dcc-compute-sdk-vMAJOR.MINOR.PATCH-`.
+
+| Suffix | Contents |
+| --- | --- |
+| `windows-x86_64-full.tar.gz` or `linux-x86_64-full.tar.gz` | All compiled domains |
+| `windows-x86_64-mesh.tar.gz` or `linux-x86_64-mesh.tar.gz` | Geometry, rig and strand operations |
+| `source-offline.zip` | Committed Rust source, locked dependencies, licenses and offline Cargo configuration |
+
+For offline use choose the dedicated source kit. The automatically generated
+GitHub source archives omit vendored dependencies. The native archives
+include the CLI, C/C++ headers, Python and Node.js clients, mesh worker and
+host examples. Use `tar -xzf ARCHIVE` to unpack one into a fresh directory.
+Read `USAGE.md` and `capabilities.json` in the extracted bundle.
+
+When downloading all five archives with the GitHub CLI, run these commands
+in an empty directory. Replace the example tag with the required version.
+
+```sh
+gh release download v0.1.0 --repo dcc-mcp/dcc-compute
+sha256sum -c SHA256SUMS
+```
+
+PowerShell users can compare the SHA-256 values from
+`Get-FileHash -Algorithm SHA256 *.tar.gz,*.zip` with `SHA256SUMS`.
+The tag supplies the SDK version in the package manifests and the MCP
+handshake. The offline Cargo configuration preserves it on rebuild.
+Workspace crate versions and the JSON ABI have separate compatibility rules.
+
+### Publishing from a tag
+
+Push a new stable `vMAJOR.MINOR.PATCH` tag on a commit already in `main`.
+The [release workflow](../.github/workflows/release.yml) resolves the tag,
+builds and checks both native profiles and the offline kit, then verifies
+the exact files in a draft before publication. It downloads them again
+on Windows and Linux, builds offline, links C and C++ consumers, and tests
+the installed clients and mesh worker. Only the publish job has write
+access. The crates remain unpublished on package registries.
+
+If upload is interrupted, rerun failed jobs on the original tag. A retry
+resumes a matching draft after verifying existing files. A conflicting
+asset or a moved tag stops publication. Published assets are never
+replaced. Check the download tests before announcing the release.
+
 ## Verify native development archives
 
 On pull requests and pushes to `main`, **Compute checks** builds both the

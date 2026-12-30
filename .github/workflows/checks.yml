@@ -4,6 +4,11 @@ on:
     types: [opened, synchronize, reopened, labeled, unlabeled]
   push:
     branches: [main]
+  workflow_call:
+    inputs:
+      release_tag:
+        type: string
+        required: true
   workflow_dispatch:
     inputs:
       macos_sdk:
@@ -30,6 +35,18 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - name: Record the checked out revision and optional SDK version
+        id: source
+        shell: bash
+        env:
+          SDK_TAG: ${{ inputs.release_tag }}
+        run: |
+          echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          if [[ -n "$SDK_TAG" ]]; then
+            [[ "$GITHUB_REF" == "refs/tags/$SDK_TAG" ]]
+            [[ "$SDK_TAG" =~ ^v(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}$ ]]
+            echo "DCC_COMPUTE_SDK_VERSION=${SDK_TAG#v}" >> "$GITHUB_ENV"
+          fi
       - name: Install Rust
         run: rustup toolchain install 1.98.1 --profile minimal --component rustfmt --component clippy
       - run: cargo +1.98.1 fmt --all -- --check
@@ -63,6 +80,8 @@ jobs:
           node-version: '20'
       - name: Check shared simulation inputs and exact comparison rules
         run: python -B bindings/tests/test_platform_results.py
+      - name: Check release staging, retries and publication guards
+        run: python -B bindings/tests/test_release.py
       - name: Exercise a trusted out-of-process extension
         run: python bindings/tests/extension_contract.py target/release/dcc-compute${{ runner.os == 'Windows' && '.exe' || '' }}
       - name: Check installed Node and native guests on live kernel reports
@@ -75,7 +94,7 @@ jobs:
           RUSTUP_TOOLCHAIN: 1.98.1
         run: python -B bindings/tests/source_contract.py ${{ runner.os == 'Linux' && '--output target/verified-source' || '' }}
       - name: Relocate selected clients and link independent C and C++ consumers
-        run: python bindings/tests/bundle_contract.py target/release ${{ github.sha }}
+        run: python bindings/tests/bundle_contract.py target/release ${{ steps.source.outputs.revision }}
       - name: Verify the cookbook against the full CLI and stdio MCP registry
         run: python examples/smoke.py target/release/dcc-compute --features mesh particles texture scene motion render media cloth soft-body rigid volume
       - name: Check the sampled hinge pose against an independent distance oracle
@@ -132,12 +151,12 @@ jobs:
         timeout-minutes: 15
         run: >-
           python -B bindings/tests/archive_profiles.py target/release target/mesh/release target/verified-sdk
-          --revision ${{ github.sha }} --features mesh particles texture scene motion render media cloth soft-body rigid volume
+          --revision ${{ steps.source.outputs.revision }} --features mesh particles texture scene motion render media cloth soft-body rigid volume
           --lod-worker target/mesh/release/examples/lod_worker${{ runner.os == 'Windows' && '.exe' || '' }}
       - name: Upload verified native SDKs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: dcc-compute-sdk-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+          name: dcc-compute-sdk-${{ runner.os }}-${{ runner.arch }}-${{ steps.source.outputs.revision }}
           path: |
             target/verified-sdk/*.tar.gz
             target/verified-sdk/owner-motion.json
@@ -151,7 +170,7 @@ jobs:
         if: runner.os == 'Linux'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: dcc-compute-sdk-source-${{ github.sha }}
+          name: dcc-compute-sdk-source-${{ steps.source.outputs.revision }}
           path: |
             target/verified-source/dcc-compute-source.zip
             target/verified-source/SHA256SUMS
@@ -167,11 +186,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: dcc-compute-sdk-*-${{ github.sha }}
+          pattern: dcc-compute-sdk-*
           path: target/downloaded
           digest-mismatch: error
       - name: Check downloaded archives, file hashes, platforms and source revision
-        run: python3 -B bindings/tests/verify_delivery.py target/downloaded --revision ${{ github.sha }}
+        run: python3 -B bindings/tests/verify_delivery.py target/downloaded --revision "$(git rev-parse HEAD)"
 
   macos:
     if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:macos')

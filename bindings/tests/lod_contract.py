@@ -102,6 +102,8 @@ class InstalledLod(unittest.TestCase):
         data = subprocess.check_output([cli, "mcp-serve"], input=b"".join(calls), timeout=60)
         replies = [json.loads(line) for line in data.splitlines()]
         self.assertEqual([reply["id"] for reply in replies], [1, 2])
+        if "sdk_version" in manifest:
+            self.assertEqual(replies[0]["result"]["serverInfo"]["version"], manifest["sdk_version"])
         self.assertFalse(replies[1]["result"]["isError"])
         self.assertEqual(replies[1]["result"]["structuredContent"], expected)
 

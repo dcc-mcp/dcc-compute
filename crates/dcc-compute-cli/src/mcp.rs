@@ -97,9 +97,11 @@ impl Connection {
                     .find(|&x| x == wanted)
                     .unwrap_or(PROTOCOLS[0]);
                 self.protocol = Some(chosen);
+                let version =
+                    option_env!("DCC_COMPUTE_SDK_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"));
                 result(
                     id,
-                    json!({"protocolVersion":chosen,"capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"dcc-compute","version":env!("CARGO_PKG_VERSION")},"instructions":"Use tools/list for compiled operations. Inline requests only. No host access or scene mutation."}),
+                    json!({"protocolVersion":chosen,"capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"dcc-compute","version":version},"instructions":"Use tools/list for compiled operations. Inline requests only. No host access or scene mutation."}),
                 )
             }
             _ if !self.initialized => error(
