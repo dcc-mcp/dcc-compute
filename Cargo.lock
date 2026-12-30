@@ -86,6 +86,7 @@ dependencies = [
 name = "dcc-compute-texture"
 version = "0.0.0"
 dependencies = [
+ "libm",
  "serde",
  "serde_json",
 ]
