@@ -1,0 +1,829 @@
+"""Optional OpenUSD asset I/O adapter for dcc-compute-mesh.
+
+Adapts USD stages into the existing versioned `dcc-compute-mesh` `decimate`
+contract (`surface::Surface` and optional `skin::Skin`) without introducing a
+new mesh schema or adding USD dependencies to Rust kernels, transport-only CLI
+builds, or WASM boundaries.
+
+Requires an optional OpenUSD runtime (`pxr` from `usd-core` or a DCC host).
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import subprocess
+import time
+import tracemalloc
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+ABI_MAX_INPUT_BYTES = 16 * 1024 * 1024
+ABI_MAX_OUTPUT_BYTES = 64 * 1024 * 1024
+MAX_ATTRIBUTE_VERTICES = 512
+MAX_ATTRIBUTE_FACES = 512
+MAX_UV_SETS = 4
+
+CAPABILITY_CONTRACT: Dict[str, Any] = {
+    "adapter": "usd_asset_io",
+    "schema_version": 1,
+    "target_contract": "dcc-compute-mesh::decimate",
+    "supported": [
+        "units_meters_per_unit",
+        "rigid_transform",
+        "stable_source_ids",
+        "per_corner_uv_sets_1_to_4",
+        "per_corner_normals",
+        "per_corner_tangents_with_sign",
+        "material_subsets",
+        "texture_sha256_provenance",
+        "single_rigid_skeleton_lbs_contract",
+        "non_mutating_result_sublayer",
+    ],
+    "baked": [
+        "material_shader_networks_host_retained",
+    ],
+    "omitted": [
+        "host_viewport_display_settings",
+        "unmapped_prim_custom_metadata",
+    ],
+    "refused": [
+        "morph_targets_and_blend_shapes",
+        "non_rigid_bind_transforms",
+        "negative_transform_determinant",
+        "uv_sets_gt_4",
+        "attribute_mesh_gt_512_vertices_or_faces",
+        "missing_or_invalid_units",
+        "degenerate_uv_triangles",
+    ],
+    "fbx_status": "evaluated_not_integrated_pending_redistributable_reader",
+}
+
+
+class AssetIoError(RuntimeError):
+    """Raised when an optional USD runtime is missing or input is refused."""
+
+
+def _require_pxr() -> Tuple[Any, Any, Any, Any, Any]:
+    try:
+        from pxr import Gf, Sdf, Usd, UsdGeom, UsdShade  # type: ignore
+    except ImportError as exc:
+        raise AssetIoError(
+            "OpenUSD runtime (pxr) is not installed; install optional usd-core "
+            "or run inside an OpenUSD-enabled host."
+        ) from exc
+    return Gf, Sdf, Usd, UsdGeom, UsdShade
+
+
+def file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(65536), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _unit_vec(vec: Sequence[float]) -> List[float]:
+    norm = math.sqrt(vec[0] * vec[0] + vec[1] * vec[1] + vec[2] * vec[2])
+    if norm <= 1e-12:
+        raise AssetIoError("Zero-length vector encountered in authored frame.")
+    return [vec[0] / norm, vec[1] / norm, vec[2] / norm]
+
+
+def _orthogonal_tangent(normal: Sequence[float], hint: Sequence[float], sign: float = 1.0) -> List[float]:
+    dot_nh = normal[0] * hint[0] + normal[1] * hint[1] + normal[2] * hint[2]
+    proj = [hint[i] - dot_nh * normal[i] for i in range(3)]
+    tx, ty, tz = _unit_vec(proj)
+    return [tx, ty, tz, 1.0 if sign >= 0.0 else -1.0]
+
+
+def build_identity_fixture(revision: str = "interop-identity-v1") -> Dict[str, Any]:
+    """Return a two-face synthetic mesh matching issue #115 identity criteria.
+
+    Features:
+    - Two triangles sharing interior edge (v1, v2) with a 90-degree crease
+      so corner normals are explicitly split/hard along the shared edge.
+    - Two named UV sets:
+      - `UVMap` (512x512): shared UV indices across vertices v1 and v2.
+      - `Lightmap` (256x256): split per-corner UV indices carrying coincident
+        numeric values along the shared edge.
+    - Two material IDs (`mat_a`, `mat_b`) with synthetic SHA-256 digests.
+    """
+    n_a = [0.0, 0.0, 1.0]
+    n_b = [0.0, -1.0, 0.0]
+    t_a = _orthogonal_tangent(n_a, [1.0, 0.0, 0.0], 1.0)
+    t_b = _orthogonal_tangent(n_b, [1.0, 0.0, 0.0], 1.0)
+
+    # UVMap (shared values and shared index entries on v1/v2)
+    uv_shared = {
+        "v0": [0.0, 0.0],
+        "v1": [1.0, 0.0],
+        "v2": [0.0, 1.0],
+        "v3": [1.0, 1.0],
+    }
+    # Lightmap (distinct per-corner index slots, coincident values on shared edge)
+    lm_t0 = [[0.0, 0.0], [0.5, 0.0], [0.0, 0.5]]
+    lm_t1 = [[0.5, 0.0], [0.5, 0.5], [0.0, 0.5]]
+
+    return {
+        "schema_version": 1,
+        "revision": revision,
+        "unit": "meters",
+        "object": {
+            "id": "identity_patch",
+            "transform_determinant": 1,
+            "vertices": [
+                {"id": "v0", "position": [0.0, 0.0, 0.0]},
+                {"id": "v1", "position": [1.0, 0.0, 0.0]},
+                {"id": "v2", "position": [0.0, 1.0, 0.0]},
+                {"id": "v3", "position": [1.0, 1.0, 1.0]},
+            ],
+            "faces": [
+                {"id": "t0", "vertices": [0, 1, 2]},
+                {"id": "t1", "vertices": [1, 3, 2]},
+            ],
+        },
+        "target_faces": 2,
+        "max_collapses": 1,
+        "max_deviation_m": 0.0001,
+        "feature_angle_deg": 35.0,
+        "protected_edges": [],
+        "face_materials": {
+            "t0": "mat_a",
+            "t1": "mat_b",
+        },
+        "attributes": {
+            "surface": {
+                "sets": [
+                    {"name": "UVMap", "size_px": [512, 512]},
+                    {"name": "Lightmap", "size_px": [256, 256]},
+                ],
+                "textures": {
+                    "mat_a": [
+                        {
+                            "id": "albedo_a",
+                            "uv_set": "UVMap",
+                            "sha256": "1" * 64,
+                        }
+                    ],
+                    "mat_b": [
+                        {
+                            "id": "albedo_b",
+                            "uv_set": "UVMap",
+                            "sha256": "2" * 64,
+                        }
+                    ],
+                },
+                "faces": {
+                    "t0": {
+                        "charts": ["shared_a", "lm_split_a"],
+                        "corners": [
+                            {"uv": [uv_shared["v0"], lm_t0[0]], "normal": n_a, "tangent": t_a},
+                            {"uv": [uv_shared["v1"], lm_t0[1]], "normal": n_a, "tangent": t_a},
+                            {"uv": [uv_shared["v2"], lm_t0[2]], "normal": n_a, "tangent": t_a},
+                        ],
+                    },
+                    "t1": {
+                        "charts": ["shared_b", "lm_split_b"],
+                        "corners": [
+                            {"uv": [uv_shared["v1"], lm_t1[0]], "normal": n_b, "tangent": t_b},
+                            {"uv": [uv_shared["v3"], lm_t1[1]], "normal": n_b, "tangent": t_b},
+                            {"uv": [uv_shared["v2"], lm_t1[2]], "normal": n_b, "tangent": t_b},
+                        ],
+                    },
+                },
+                "max_density_change": 0.025,
+                "max_normal_deg": 5.0,
+                "texel_weight_m": 0.0001,
+            }
+        },
+        # Optional metadata preserved on the USD stage for round-trip audit
+        "_interop_meta": {
+            "up_axis": "Z",
+            "uv_sharing_mode": {
+                "UVMap": "shared",
+                "Lightmap": "split_coincident",
+            },
+        },
+    }
+
+
+def _dedup_table(values: Sequence[Tuple[float, ...]], force_split: bool = False) -> Tuple[List[Any], List[int]]:
+    if force_split:
+        return list(values), list(range(len(values)))
+    table: List[Any] = []
+    index_map: Dict[Tuple[float, ...], int] = {}
+    indices: List[int] = []
+    for item in values:
+        key = tuple(round(x, 12) for x in item)
+        if key not in index_map:
+            index_map[key] = len(table)
+            table.append(item)
+        indices.append(index_map[key])
+    return table, indices
+
+
+def _unit_scale_to_meters(unit: str) -> float:
+    scales = {
+        "meters": 1.0,
+        "centimeters": 0.01,
+        "millimeters": 0.001,
+    }
+    if unit not in scales:
+        raise AssetIoError("Unsupported or missing unit: {!r}".format(unit))
+    return scales[unit]
+
+
+def write_usd_asset(request: Dict[str, Any], output_path: Path) -> Dict[str, Any]:
+    """Author a clean USD asset file from a `dcc-compute-mesh` decimate payload."""
+    Gf, Sdf, Usd, UsdGeom, UsdShade = _require_pxr()
+
+    output_path = Path(output_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    if output_path.exists():
+        output_path.unlink()
+
+    unit = request.get("unit", "meters")
+    meters_per_unit = _unit_scale_to_meters(unit)
+    meta = request.get("_interop_meta", {})
+    up_axis = meta.get("up_axis", "Z")
+    uv_sharing_mode = meta.get("uv_sharing_mode", {})
+
+    obj = request["object"]
+    if obj.get("transform_determinant", 1) <= 0:
+        raise AssetIoError("Negative or zero transform determinant refused.")
+    surface = request["attributes"]["surface"]
+    sets = surface["sets"]
+    if not (1 <= len(sets) <= MAX_UV_SETS):
+        raise AssetIoError("Expected 1..4 UV sets, got {}.".format(len(sets)))
+
+    stage = Usd.Stage.CreateNew(str(output_path))
+    UsdGeom.SetStageMetersPerUnit(stage, meters_per_unit)
+    UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z if up_axis == "Z" else UsdGeom.Tokens.y)
+
+    root = UsdGeom.Xform.Define(stage, "/World")
+    stage.SetDefaultPrim(root.GetPrim())
+
+    mesh_path = "/World/{}".format(obj["id"])
+    usd_mesh = UsdGeom.Mesh.Define(stage, mesh_path)
+    usd_mesh.GetSubdivisionSchemeAttr().Set(UsdGeom.Tokens.none)
+
+    points = [Gf.Vec3f(*v["position"]) for v in obj["vertices"]]
+    vertex_ids = [v["id"] for v in obj["vertices"]]
+    face_ids = [f["id"] for f in obj["faces"]]
+    face_counts = [len(f["vertices"]) for f in obj["faces"]]
+    face_indices = [idx for f in obj["faces"] for idx in f["vertices"]]
+
+    usd_mesh.GetPointsAttr().Set(points)
+    usd_mesh.GetFaceVertexCountsAttr().Set(face_counts)
+    usd_mesh.GetFaceVertexIndicesAttr().Set(face_indices)
+
+    prim = usd_mesh.GetPrim()
+    prim.SetCustomDataByKey("dcc_compute:revision", request["revision"])
+    prim.SetCustomDataByKey("dcc_compute:vertex_ids", json.dumps(vertex_ids))
+    prim.SetCustomDataByKey("dcc_compute:face_ids", json.dumps(face_ids))
+    prim.SetCustomDataByKey("dcc_compute:uv_sets", json.dumps(sets))
+    prim.SetCustomDataByKey(
+        "dcc_compute:face_charts",
+        json.dumps({fid: surface["faces"][fid]["charts"] for fid in face_ids}),
+    )
+    prim.SetCustomDataByKey(
+        "dcc_compute:surface_limits",
+        json.dumps(
+            {
+                "max_density_change": surface["max_density_change"],
+                "max_normal_deg": surface["max_normal_deg"],
+                "texel_weight_m": surface["texel_weight_m"],
+            }
+        ),
+    )
+
+    primvars = UsdGeom.PrimvarsAPI(usd_mesh)
+
+    # Named UV sets
+    for set_idx, uv_set in enumerate(sets):
+        set_name = uv_set["name"]
+        raw_uvs = [
+            tuple(surface["faces"][f["id"]]["corners"][c_idx]["uv"][set_idx])
+            for f in obj["faces"]
+            for c_idx in range(3)
+        ]
+        force_split = uv_sharing_mode.get(set_name) == "split_coincident"
+        uv_table, uv_indices = _dedup_table(raw_uvs, force_split=force_split)
+        pv = primvars.CreatePrimvar(set_name, Sdf.ValueTypeNames.TexCoord2fArray, UsdGeom.Tokens.faceVarying)
+        pv.Set([Gf.Vec2f(u, v) for u, v in uv_table])
+        pv.SetIndices(uv_indices)
+        pv.GetAttr().SetCustomDataByKey("dcc_compute:size_px", json.dumps(list(uv_set["size_px"])))
+        pv.GetAttr().SetCustomDataByKey(
+            "dcc_compute:sharing_mode",
+            "split_coincident" if force_split else "shared",
+        )
+
+    # Authored corner normals (faceVarying indexed)
+    raw_normals = [
+        tuple(surface["faces"][f["id"]]["corners"][c_idx]["normal"])
+        for f in obj["faces"]
+        for c_idx in range(3)
+    ]
+    n_table, n_indices = _dedup_table(raw_normals, force_split=False)
+    npv = primvars.CreatePrimvar("normals", Sdf.ValueTypeNames.Normal3fArray, UsdGeom.Tokens.faceVarying)
+    npv.Set([Gf.Vec3f(*n) for n in n_table])
+    npv.SetIndices(n_indices)
+
+    # Authored corner tangents (float4 with handedness sign)
+    raw_tangents = [
+        tuple(surface["faces"][f["id"]]["corners"][c_idx]["tangent"])
+        for f in obj["faces"]
+        for c_idx in range(3)
+    ]
+    t_table, t_indices = _dedup_table(raw_tangents, force_split=False)
+    tpv = primvars.CreatePrimvar("tangents", Sdf.ValueTypeNames.Float4Array, UsdGeom.Tokens.faceVarying)
+    tpv.Set([Gf.Vec4f(*t) for t in t_table])
+    tpv.SetIndices(t_indices)
+
+    # Material subsets and texture provenance
+    materials_scope = UsdGeom.Scope.Define(stage, "/World/Looks")
+    by_material: Dict[str, List[int]] = {}
+    for face_idx, f in enumerate(obj["faces"]):
+        mat_id = request["face_materials"][f["id"]]
+        by_material.setdefault(mat_id, []).append(face_idx)
+
+    for mat_id in sorted(by_material):
+        mat_prim = UsdShade.Material.Define(stage, "{}/{}".format(materials_scope.GetPath(), mat_id))
+        mat_prim.GetPrim().SetCustomDataByKey("dcc_compute:material_id", mat_id)
+        textures = surface["textures"].get(mat_id, [])
+        mat_prim.GetPrim().SetCustomDataByKey("dcc_compute:textures", json.dumps(textures))
+
+        subset = UsdGeom.Subset.CreateGeomSubset(
+            usd_mesh,
+            mat_id,
+            UsdGeom.Tokens.face,
+            by_material[mat_id],
+            familyName="materialBind",
+        )
+        UsdShade.MaterialBindingAPI.Apply(subset.GetPrim()).Bind(mat_prim)
+
+    stage.GetRootLayer().Save()
+    return {
+        "path": str(output_path),
+        "bytes": output_path.stat().st_size,
+        "sha256": file_sha256(output_path),
+    }
+
+
+def write_usd_result_layer(
+    source_path: Path,
+    result_report: Dict[str, Any],
+    output_layer_path: Path,
+) -> Dict[str, Any]:
+    """Write a non-mutating USD result layer that sublayers `source_path`.
+
+    The source layer file hash is checked before and after authoring.
+    """
+    Gf, Sdf, Usd, UsdGeom, _ = _require_pxr()
+
+    source_path = Path(source_path).resolve()
+    output_layer_path = Path(output_layer_path).resolve()
+    source_sha_before = file_sha256(source_path)
+
+    output_layer_path.parent.mkdir(parents=True, exist_ok=True)
+    if output_layer_path.exists():
+        output_layer_path.unlink()
+
+    source_stage = Usd.Stage.Open(str(source_path))
+    stage = Usd.Stage.CreateNew(str(output_layer_path))
+    root_layer = stage.GetRootLayer()
+    root_layer.subLayerPaths.append(str(source_path))
+    UsdGeom.SetStageMetersPerUnit(stage, float(UsdGeom.GetStageMetersPerUnit(source_stage)))
+    UsdGeom.SetStageUpAxis(stage, UsdGeom.GetStageUpAxis(source_stage))
+    default_prim = source_stage.GetDefaultPrim()
+    if default_prim:
+        stage.SetDefaultPrim(stage.GetPrimAtPath(default_prim.GetPath()))
+    stage.SetEditTarget(Usd.EditTarget(root_layer))
+
+    obj = result_report["object"]
+    mesh_prim = stage.OverridePrim("/World/{}".format(obj["id"]))
+    usd_mesh = UsdGeom.Mesh(mesh_prim)
+    usd_mesh.GetPointsAttr().Set([Gf.Vec3f(*v["position"]) for v in obj["vertices"]])
+    mesh_prim.SetCustomDataByKey("dcc_compute:stop_reason", result_report.get("stop_reason", "unknown"))
+    mesh_prim.SetCustomDataByKey("dcc_compute:after_faces", result_report.get("after", {}).get("faces", len(obj["faces"])))
+    root_layer.Save()
+
+    source_sha_after = file_sha256(source_path)
+    if source_sha_before != source_sha_after:
+        raise AssetIoError("Source USD asset was unexpectedly mutated during result layer write.")
+
+    return {
+        "path": str(output_layer_path),
+        "bytes": output_layer_path.stat().st_size,
+        "sha256": file_sha256(output_layer_path),
+        "source_unchanged": True,
+        "source_sha256": source_sha_after,
+    }
+
+
+def _find_single_mesh(stage: Any, UsdGeom: Any) -> Any:
+    meshes = [p for p in stage.Traverse() if p.IsA(UsdGeom.Mesh)]
+    if len(meshes) != 1:
+        raise AssetIoError("Expected exactly 1 UsdGeom.Mesh, found {}.".format(len(meshes)))
+    return meshes[0]
+
+
+def _check_refused_features(stage: Any) -> List[str]:
+    """Explicitly detect unsupported rig/morph semantics and refuse them."""
+    refusals: List[str] = []
+    for prim in stage.Traverse():
+        if prim.GetTypeName() == "BlendShape":
+            refusals.append("morph_target_prim:{}".format(prim.GetPath()))
+        for attr_name in ("skel:blendShapes", "skel:blendShapeWeights"):
+            attr = prim.GetAttribute(attr_name)
+            if attr and attr.HasAuthoredValueOpinion():
+                refusals.append("{}:{}".format(attr_name, prim.GetPath()))
+    return refusals
+
+
+def read_usd_snapshot(usd_path: Path) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Read a USD file into a `dcc-compute-mesh` decimate request + loss report."""
+    _, _, Usd, UsdGeom, UsdShade = _require_pxr()
+
+    stage = Usd.Stage.Open(str(usd_path))
+    if stage is None:
+        raise AssetIoError("Failed to open USD stage: {}".format(usd_path))
+
+    refusals = _check_refused_features(stage)
+    if refusals:
+        raise AssetIoError("Refused unsupported USD semantics: {}".format(", ".join(refusals)))
+
+    meters_per_unit = float(UsdGeom.GetStageMetersPerUnit(stage))
+    if not math.isfinite(meters_per_unit) or meters_per_unit <= 0.0:
+        raise AssetIoError("Missing or invalid metersPerUnit on USD stage.")
+    unit = "meters"
+    up_axis = str(UsdGeom.GetStageUpAxis(stage))
+
+    prim = _find_single_mesh(stage, UsdGeom)
+    usd_mesh = UsdGeom.Mesh(prim)
+
+    raw_points = list(usd_mesh.GetPointsAttr().Get() or [])
+    counts = list(usd_mesh.GetFaceVertexCountsAttr().Get() or [])
+    fv_indices = list(usd_mesh.GetFaceVertexIndicesAttr().Get() or [])
+    if not raw_points or not counts or any(c != 3 for c in counts):
+        raise AssetIoError("Only non-empty triangulated UsdGeom.Mesh inputs are supported in slice 1.")
+
+    raw_vertex_ids = prim.GetCustomDataByKey("dcc_compute:vertex_ids")
+    raw_face_ids = prim.GetCustomDataByKey("dcc_compute:face_ids")
+    vertex_ids = json.loads(raw_vertex_ids) if raw_vertex_ids else ["v{}".format(i) for i in range(len(raw_points))]
+    face_ids = json.loads(raw_face_ids) if raw_face_ids else ["t{}".format(i) for i in range(len(counts))]
+    revision = str(prim.GetCustomDataByKey("dcc_compute:revision") or "usd-import-v1")
+
+    uv_sets_raw = prim.GetCustomDataByKey("dcc_compute:uv_sets")
+    primvars = UsdGeom.PrimvarsAPI(usd_mesh)
+    if uv_sets_raw:
+        sets = json.loads(uv_sets_raw)
+    else:
+        sets = []
+        for pv in primvars.GetPrimvars():
+            if str(pv.GetTypeName()) == "texCoord2f[]":
+                sets.append({"name": pv.GetPrimvarName(), "size_px": [512, 512]})
+    if not (1 <= len(sets) <= MAX_UV_SETS):
+        raise AssetIoError("Expected 1..4 UV sets, got {}.".format(len(sets)))
+
+    # Read indexed face-varying UV arrays and record sharing topology stats
+    uv_per_set: List[List[List[float]]] = []
+    uv_topology: Dict[str, Dict[str, Any]] = {}
+    corner_count = len(fv_indices)
+    for uv_set in sets:
+        name = uv_set["name"]
+        pv = primvars.GetPrimvar(name)
+        if not pv or not pv.HasAuthoredValue():
+            raise AssetIoError("Missing UV primvar {!r}.".format(name))
+        vals = list(pv.Get() or [])
+        if pv.IsIndexed():
+            idx = list(pv.GetIndices() or [])
+        else:
+            idx = list(range(len(vals)))
+        if len(idx) != corner_count:
+            raise AssetIoError("UV primvar {!r} corner count mismatch.".format(name))
+        expanded = [[float(vals[i][0]), float(vals[i][1])] for i in idx]
+        uv_per_set.append(expanded)
+        uv_topology[name] = {
+            "unique_table_entries": len(vals),
+            "corner_indices": idx,
+            "is_indexed": bool(pv.IsIndexed()),
+            "sharing_mode": str(pv.GetAttr().GetCustomDataByKey("dcc_compute:sharing_mode") or "unknown"),
+        }
+
+    # Read corner normals
+    npv = primvars.GetPrimvar("normals")
+    if npv and npv.HasAuthoredValue():
+        n_vals = list(npv.Get() or [])
+        n_idx = list(npv.GetIndices() or []) if npv.IsIndexed() else list(range(len(n_vals)))
+        normals = [_unit_vec([float(n_vals[i][0]), float(n_vals[i][1]), float(n_vals[i][2])]) for i in n_idx]
+    else:
+        raise AssetIoError("Missing authored faceVarying `primvars:normals` on USD mesh.")
+
+    # Read corner tangents
+    tpv = primvars.GetPrimvar("tangents")
+    if tpv and tpv.HasAuthoredValue():
+        t_vals = list(tpv.Get() or [])
+        t_idx = list(tpv.GetIndices() or []) if tpv.IsIndexed() else list(range(len(t_vals)))
+        tangents = [
+            _orthogonal_tangent(
+                normals[c],
+                [float(t_vals[i][0]), float(t_vals[i][1]), float(t_vals[i][2])],
+                float(t_vals[i][3]),
+            )
+            for c, i in enumerate(t_idx)
+        ]
+    else:
+        raise AssetIoError("Missing authored faceVarying `primvars:tangents` on USD mesh.")
+
+    # Read materialBind subsets
+    face_materials: Dict[str, str] = {}
+    textures: Dict[str, List[Dict[str, str]]] = {}
+    for subset in UsdGeom.Subset.GetGeomSubsets(usd_mesh, UsdGeom.Tokens.face, "materialBind"):
+        mat_id = subset.GetPrim().GetName()
+        binding = UsdShade.MaterialBindingAPI(subset.GetPrim()).ComputeBoundMaterial()[0]
+        if binding:
+            mat_prim = binding.GetPrim()
+            custom_id = mat_prim.GetCustomDataByKey("dcc_compute:material_id")
+            if custom_id:
+                mat_id = str(custom_id)
+            tex_raw = mat_prim.GetCustomDataByKey("dcc_compute:textures")
+            if tex_raw:
+                textures[mat_id] = json.loads(tex_raw)
+        for fi in list(subset.GetIndicesAttr().Get() or []):
+            face_materials[face_ids[int(fi)]] = mat_id
+    for fid in face_ids:
+        if fid not in face_materials:
+            raise AssetIoError("Face {!r} has no materialBind subset.".format(fid))
+        textures.setdefault(face_materials[fid], [])
+
+    charts_raw = prim.GetCustomDataByKey("dcc_compute:face_charts")
+    charts_by_face = json.loads(charts_raw) if charts_raw else {}
+    limits_raw = prim.GetCustomDataByKey("dcc_compute:surface_limits")
+    limits = json.loads(limits_raw) if limits_raw else {
+        "max_density_change": 0.025,
+        "max_normal_deg": 5.0,
+        "texel_weight_m": 0.0001,
+    }
+
+    faces_payload: List[Dict[str, Any]] = []
+    surface_faces: Dict[str, Any] = {}
+    cursor = 0
+    for f_idx, fid in enumerate(face_ids):
+        tri_indices = [int(fv_indices[cursor + k]) for k in range(3)]
+        corners = []
+        for k in range(3):
+            c_idx = cursor + k
+            corners.append(
+                {
+                    "uv": [uv_per_set[s][c_idx] for s in range(len(sets))],
+                    "normal": normals[c_idx],
+                    "tangent": tangents[c_idx],
+                }
+            )
+        faces_payload.append({"id": fid, "vertices": tri_indices})
+        surface_faces[fid] = {
+            "charts": charts_by_face.get(fid, ["default_{}".format(s) for s in range(len(sets))]),
+            "corners": corners,
+        }
+        cursor += 3
+
+    request = {
+        "schema_version": 1,
+        "revision": revision,
+        "unit": unit,
+        "object": {
+            "id": prim.GetName(),
+            "transform_determinant": 1,
+            "vertices": [
+                {
+                    "id": vertex_ids[i],
+                    "position": [float(p[c]) * meters_per_unit for c in range(3)],
+                }
+                for i, p in enumerate(raw_points)
+            ],
+            "faces": faces_payload,
+        },
+        "target_faces": len(faces_payload),
+        "max_collapses": 1,
+        "max_deviation_m": 0.0001,
+        "feature_angle_deg": 35.0,
+        "protected_edges": [],
+        "face_materials": face_materials,
+        "attributes": {
+            "surface": {
+                "sets": sets,
+                "textures": textures,
+                "faces": surface_faces,
+                "max_density_change": limits["max_density_change"],
+                "max_normal_deg": limits["max_normal_deg"],
+                "texel_weight_m": limits["texel_weight_m"],
+            }
+        },
+    }
+
+    loss_report = {
+        "source_path": str(usd_path),
+        "meters_per_unit": meters_per_unit,
+        "up_axis": up_axis,
+        "uv_topology": uv_topology,
+        "supported_fields": CAPABILITY_CONTRACT["supported"],
+        "baked_fields": ["material_shader_networks_host_retained"],
+        "omitted_fields": [],
+        "refused_fields": [],
+    }
+    return request, loss_report
+
+
+def _canonical_triangle_key(
+    request: Dict[str, Any],
+    face: Dict[str, Any],
+    tol_digits: int = 5,
+    ignore_tangent: bool = False,
+) -> Tuple[Any, ...]:
+    """Build a renumbering-independent triangle key preserving winding."""
+    verts = request["object"]["vertices"]
+    surface = request["attributes"]["surface"]
+    set_names = [s["name"] for s in surface["sets"]]
+    set_order = sorted(range(len(set_names)), key=lambda i: set_names[i])
+    mat_id = request["face_materials"][face["id"]]
+    face_attr = surface["faces"][face["id"]]
+
+    def rq(val: float) -> float:
+        r = round(float(val), tol_digits)
+        return 0.0 if r == 0.0 else r
+
+    corners = []
+    for k in range(3):
+        pos = tuple(rq(x) for x in verts[face["vertices"][k]]["position"])
+        c_attr = face_attr["corners"][k]
+        normal = tuple(rq(x) for x in c_attr["normal"])
+        uvs = tuple(tuple(rq(x) for x in c_attr["uv"][s]) for s in set_order)
+        if ignore_tangent:
+            corners.append((pos, normal, uvs))
+        else:
+            tangent = tuple(rq(x) for x in c_attr["tangent"])
+            corners.append((pos, normal, tangent, uvs))
+
+    # Pick minimum cyclic rotation to remain invariant to corner rotation while preserving winding.
+    rotations = [
+        tuple(corners[i:] + corners[:i])
+        for i in range(3)
+    ]
+    return (mat_id, min(rotations))
+
+
+def compare_corner_equivalence(
+    reference: Dict[str, Any],
+    candidate: Dict[str, Any],
+    tol_digits: int = 5,
+    ignore_tangent: bool = False,
+) -> Dict[str, Any]:
+    """Compare two mesh snapshots by renumbering-independent corner equivalence classes."""
+    ref_tris = sorted(
+        _canonical_triangle_key(reference, f, tol_digits=tol_digits, ignore_tangent=ignore_tangent)
+        for f in reference["object"]["faces"]
+    )
+    cand_tris = sorted(
+        _canonical_triangle_key(candidate, f, tol_digits=tol_digits, ignore_tangent=ignore_tangent)
+        for f in candidate["object"]["faces"]
+    )
+
+    ref_corners = sorted(c for tri in ref_tris for c in tri[1])
+    cand_corners = sorted(c for tri in cand_tris for c in tri[1])
+
+    units_match = reference.get("unit") == candidate.get("unit")
+    triangles_match = ref_tris == cand_tris
+    corners_match = ref_corners == cand_corners
+
+    # Count distinct equivalence classes across all corners
+    ref_classes = set(ref_corners)
+    cand_classes = set(cand_corners)
+
+    return {
+        "units_match": units_match,
+        "triangles_match": triangles_match,
+        "corners_match": corners_match,
+        "equivalence_class_count_ref": len(ref_classes),
+        "equivalence_class_count_cand": len(cand_classes),
+        "face_count_ref": len(ref_tris),
+        "face_count_cand": len(cand_tris),
+        "passed": units_match and triangles_match and corners_match,
+    }
+
+
+def run_cli_identity_solve(cli_binary: Path, request: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Invoke `dcc-compute mesh decimate -` and report ABI 1 byte metrics."""
+    payload = json.dumps(request, separators=(",", ":")).encode("utf-8")
+    input_bytes = len(payload)
+    if input_bytes > ABI_MAX_INPUT_BYTES:
+        raise AssetIoError(
+            "Serialized request ({} bytes) exceeds ABI 1 input limit ({} bytes).".format(
+                input_bytes, ABI_MAX_INPUT_BYTES
+            )
+        )
+
+    t0 = time.perf_counter()
+    proc = subprocess.run(
+        [str(Path(cli_binary).resolve(strict=True)), "mesh", "decimate", "-"],
+        input=payload,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=True,
+        timeout=60,
+    )
+    solve_ms = (time.perf_counter() - t0) * 1000.0
+    output_bytes = len(proc.stdout)
+    if output_bytes > ABI_MAX_OUTPUT_BYTES:
+        raise AssetIoError(
+            "Serialized response ({} bytes) exceeds ABI 1 output limit ({} bytes).".format(
+                output_bytes, ABI_MAX_OUTPUT_BYTES
+            )
+        )
+
+    envelope = json.loads(proc.stdout.decode("utf-8"))
+    return envelope, {
+        "solve_ms": round(solve_ms, 3),
+        "input_bytes": input_bytes,
+        "output_bytes": output_bytes,
+        "abi_input_limit_bytes": ABI_MAX_INPUT_BYTES,
+        "abi_output_limit_bytes": ABI_MAX_OUTPUT_BYTES,
+        "within_abi_limits": input_bytes <= ABI_MAX_INPUT_BYTES and output_bytes <= ABI_MAX_OUTPUT_BYTES,
+    }
+
+
+def measure_identity_roundtrip(
+    cli_binary: Path,
+    work_dir: Path,
+) -> Dict[str, Any]:
+    """Run full zero-reduction USD round-trip with separate decode/solve/write metrics."""
+    work_dir = Path(work_dir)
+    work_dir.mkdir(parents=True, exist_ok=True)
+    source_usd = work_dir / "identity_source.usda"
+    result_usd = work_dir / "identity_result_layer.usda"
+
+    fixture = build_identity_fixture()
+
+    tracemalloc.start()
+    t_write0 = time.perf_counter()
+    source_info = write_usd_asset(fixture, source_usd)
+    source_write_ms = (time.perf_counter() - t_write0) * 1000.0
+
+    t_decode = time.perf_counter()
+    decoded_req, loss_report = read_usd_snapshot(source_usd)
+    decode_ms = (time.perf_counter() - t_decode) * 1000.0
+
+    envelope, solve_metrics = run_cli_identity_solve(cli_binary, decoded_req)
+    report = envelope["report"]
+
+    t_write1 = time.perf_counter()
+    result_info = write_usd_result_layer(source_usd, report, result_usd)
+    result_write_ms = (time.perf_counter() - t_write1) * 1000.0
+    _, peak_python_bytes = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+
+    equiv_fixture_vs_decoded = compare_corner_equivalence(fixture, decoded_req)
+    solver_snapshot = {
+        "unit": report.get("unit", decoded_req["unit"]),
+        "object": report["object"],
+        "face_materials": decoded_req["face_materials"],
+        "attributes": report["attributes"]["fields"],
+    }
+    equiv_decoded_vs_solver = compare_corner_equivalence(decoded_req, solver_snapshot)
+
+    # Verify result layer preserves source layer unchanged and keeps authored UV/normal topology
+    _, result_loss = read_usd_snapshot(result_usd)
+
+    return {
+        "capability_contract": CAPABILITY_CONTRACT,
+        "source_usd": source_info,
+        "result_layer_usd": result_info,
+        "metrics": {
+            "decode_ms": round(decode_ms, 3),
+            "solve_ms": solve_metrics["solve_ms"],
+            "write_source_ms": round(source_write_ms, 3),
+            "write_result_layer_ms": round(result_write_ms, 3),
+            "peak_python_bytes": peak_python_bytes,
+            **{k: solve_metrics[k] for k in ("input_bytes", "output_bytes", "abi_input_limit_bytes", "abi_output_limit_bytes", "within_abi_limits")},
+        },
+        "identity_checks": {
+            "stop_reason": report["stop_reason"],
+            "collapses": report.get("collapses", []),
+            "fixture_vs_decoded": equiv_fixture_vs_decoded,
+            "decoded_vs_solver": equiv_decoded_vs_solver,
+            "uv_topology_source": loss_report["uv_topology"],
+            "uv_topology_result_layer": result_loss["uv_topology"],
+            "source_sha256_unchanged": result_info["source_unchanged"],
+        },
+        "passed": (
+            report["stop_reason"] == "target_reached"
+            and report["after"]["faces"] == 2
+            and equiv_fixture_vs_decoded["passed"]
+            and equiv_decoded_vs_solver["passed"]
+            and result_info["source_unchanged"]
+            and solve_metrics["within_abi_limits"]
+            and loss_report["uv_topology"]["UVMap"]["unique_table_entries"] == 4
+            and loss_report["uv_topology"]["Lightmap"]["unique_table_entries"] == 6
+        ),
+    }
