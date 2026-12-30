@@ -430,12 +430,22 @@ fn validate_camera(cam: &Camera) -> Result<(u64, u64), String> {
     if !cam.exposure_ev.is_finite() {
         return Err("camera exposure_ev must be finite".into());
     }
+    if let Some(fov) = cam.vertical_fov_deg {
+        if !fov.is_finite() {
+            return Err("camera vertical_fov_deg must be finite".into());
+        }
+    }
+    if let Some(height) = cam.ortho_height {
+        if !height.is_finite() {
+            return Err("camera ortho_height must be finite".into());
+        }
+    }
     match cam.projection {
         CameraProjection::Perspective => {
             let fov = cam
                 .vertical_fov_deg
                 .ok_or("perspective camera requires vertical_fov_deg")?;
-            if !fov.is_finite() || !(0.0 < fov && fov < 180.0) {
+            if !(0.0 < fov && fov < 180.0) {
                 return Err("camera vertical_fov_deg must be finite and in (0, 180)".into());
             }
         }
@@ -443,7 +453,7 @@ fn validate_camera(cam: &Camera) -> Result<(u64, u64), String> {
             let height = cam
                 .ortho_height
                 .ok_or("orthographic camera requires ortho_height")?;
-            if !height.is_finite() || height <= 0.0 {
+            if height <= 0.0 {
                 return Err("camera ortho_height must be finite and > 0".into());
             }
         }
@@ -889,6 +899,26 @@ mod tests {
 
         let mut job = sample_job();
         job.scene.cameras[0].transform[0] = f64::INFINITY;
+        assert!(validate_job(&job).is_err());
+
+        let mut job = sample_job();
+        job.scene.cameras[0].ortho_height = Some(f64::NAN);
+        assert!(validate_job(&job).is_err());
+
+        let mut job = sample_job();
+        job.scene.cameras[0].ortho_height = Some(f64::INFINITY);
+        assert!(validate_job(&job).is_err());
+
+        let mut job = sample_job();
+        job.scene.cameras[0].projection = CameraProjection::Orthographic;
+        job.scene.cameras[0].ortho_height = Some(2.0);
+        job.scene.cameras[0].vertical_fov_deg = None;
+        assert!(validate_job(&job).is_ok());
+
+        job.scene.cameras[0].vertical_fov_deg = Some(f64::INFINITY);
+        assert!(validate_job(&job).is_err());
+
+        job.scene.cameras[0].vertical_fov_deg = Some(f64::NAN);
         assert!(validate_job(&job).is_err());
     }
 
