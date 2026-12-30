@@ -1,0 +1,136 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schema_version": { "type": "integer", "const": 1 },
+    "revision": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "camera_id": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "convention": {
+      "type": "object",
+      "properties": {
+        "handedness": { "type": "string", "enum": ["right_handed", "left_handed"] },
+        "up_axis": { "type": "string", "enum": ["y_up", "z_up"] },
+        "lens_convention": { "type": "string", "enum": ["pinhole_open_cv", "pinhole_open_gl"] },
+        "pixel_center": { "type": "string", "enum": ["half_integer", "integer"] },
+        "length_unit_note": { "type": "string", "minLength": 1, "maxLength": 256 }
+      },
+      "required": ["handedness", "up_axis", "lens_convention", "pixel_center", "length_unit_note"],
+      "additionalProperties": false
+    },
+    "intrinsics": {
+      "type": "object",
+      "properties": {
+        "focal_length_px": {
+          "type": "array",
+          "items": { "type": "number", "exclusiveMinimum": 0 },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "principal_point_px": {
+          "type": "array",
+          "items": { "type": "number" },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "image_size": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 1 },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "distortion": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": { "type": { "const": "none" } },
+              "required": ["type"],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": { "const": "brown_conrady" },
+                "k1": { "type": "number" },
+                "k2": { "type": "number" },
+                "p1": { "type": "number" },
+                "p2": { "type": "number" },
+                "k3": { "type": "number" }
+              },
+              "required": ["type", "k1", "k2", "p1", "p2"],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "calibrated": { "type": "boolean" }
+      },
+      "required": ["focal_length_px", "principal_point_px", "image_size", "distortion", "calibrated"],
+      "additionalProperties": false
+    },
+    "timebase": {
+      "type": "object",
+      "properties": {
+        "fps_num": { "type": "integer", "minimum": 1 },
+        "fps_den": { "type": "integer", "minimum": 1 },
+        "start_frame": { "type": "integer" }
+      },
+      "required": ["fps_num", "fps_den", "start_frame"],
+      "additionalProperties": false
+    },
+    "creative_scale": { "type": "number", "exclusiveMinimum": 0 },
+    "holdout_track_ids": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1, "maxLength": 256 }
+    },
+    "rolling_shutter_readout_ms": { "type": ["number", "null"], "minimum": 0 },
+    "options": {
+      "type": "object",
+      "properties": {
+        "min_median_flow_px": { "type": "number", "minimum": 0 },
+        "min_parallax_deg": { "type": "number", "minimum": 0 },
+        "reprojection_threshold_px": { "type": "number", "exclusiveMinimum": 0 },
+        "min_inlier_ratio": { "type": "number", "minimum": 0, "maximum": 1 },
+        "min_tracks": { "type": "integer", "minimum": 0 },
+        "max_iterations": { "type": "integer", "minimum": 0, "maximum": 60 },
+        "min_confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+        "rolling_shutter_warning_ms": { "type": "number", "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    "frames": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 512,
+      "items": {
+        "type": "object",
+        "properties": {
+          "frame_index": { "type": "integer" },
+          "timestamp_s": { "type": "number" },
+          "features": {
+            "type": "array",
+            "maxItems": 4096,
+            "items": {
+              "type": "object",
+              "properties": {
+                "track_id": { "type": "string", "minLength": 1, "maxLength": 256 },
+                "uv": {
+                  "type": "array",
+                  "items": { "type": "number" },
+                  "minItems": 2,
+                  "maxItems": 2
+                },
+                "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+                "is_foreground_masked": { "type": "boolean" }
+              },
+              "required": ["track_id", "uv", "confidence"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["frame_index", "timestamp_s", "features"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["schema_version", "revision", "camera_id", "convention", "intrinsics", "timebase", "frames"],
+  "additionalProperties": false
+}
