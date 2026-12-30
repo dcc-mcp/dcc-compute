@@ -39,7 +39,8 @@ def stable(response, op):
     return response
 
 
-def smoke(executable, expected):
+def smoke(executable, expected, examples=EXAMPLES):
+    examples = examples.resolve(strict=True)
     if sys.platform == "win32" and not executable.suffix:
         executable = executable.with_suffix(".exe")
     binary = str(executable.resolve(strict=True))
@@ -52,8 +53,8 @@ def smoke(executable, expected):
               call("notifications/initialized", {}), call("tools/list", {}, 2)]
     checks = {}
     for op in entries:
-        fixture = (EXAMPLES / op["example"]).resolve(strict=True)
-        fixture.relative_to(EXAMPLES)
+        fixture = (examples / op["example"]).resolve(strict=True)
+        fixture.relative_to(examples)
         before = fixture.read_bytes()
         for payload, ok in [(json.loads(before), True), ({}, False)]:
             result = cli(binary, [op["domain"], op["command"], "-"], payload)
@@ -99,5 +100,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("--features", nargs="*")
+    parser.add_argument("--examples", type=Path, default=EXAMPLES)
     args = parser.parse_args()
-    smoke(args.binary, args.features)
+    smoke(args.binary, args.features, args.examples)

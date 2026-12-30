@@ -61,7 +61,10 @@ def exercise(build, revision, cmake):
         scratch = work / "staged"
         rejects(bundle.assemble, build, scratch, ["python"], ["wrong"], revision)
         assert not scratch.exists()
-        for kind in ("python", "node", "cpp"):
+        rejects(bundle.assemble, build, scratch, ["cli"], features, revision, build / "unused")
+        rejects(bundle.assemble, build, scratch, ["python"], ["other"], revision, build / "unused")
+        assert not scratch.exists()
+        for kind in ("python", "node", "cpp", "cli"):
             bundle.assemble(build, scratch, [kind], features, revision)
             rejects(bundle.assemble, build, scratch, [kind], features, revision)
             # Copy to a directory whose name contains spaces and non-ASCII text.
@@ -71,10 +74,17 @@ def exercise(build, revision, cmake):
             manifest = json.loads((package / "capabilities.json").read_bytes())
             assert metadata["features"] == features
             assert metadata["operations"] == len(manifest["operations"])
-            assert bool(metadata["cli"]) == (kind == "node")
-            assert bool(metadata["library"]) == (kind != "node")
+            assert bool(metadata["cli"]) == (kind in ("node", "cli"))
+            assert bool(metadata["library"]) == (kind in ("python", "cpp"))
+            assert "lod_worker" not in metadata and bundle.LOD_CLIENT not in metadata["files"]
             assert not (package / "target").exists()
-            if kind == "cpp":
+            if kind == "cli":
+                exe = package / metadata["cli"]
+                assert json.loads(check([exe, "capabilities"], package))["report"] == manifest
+                answer = json.loads(check([exe, "mesh", "distance", "examples/mesh/distance.json"],
+                                          package))
+                assert answer["report"]["reachable"] == 12
+            elif kind == "cpp":
                 native(cmake, package, work, manifest)
             else:
                 example = (package / "USAGE.md").read_text(encoding="utf-8")
