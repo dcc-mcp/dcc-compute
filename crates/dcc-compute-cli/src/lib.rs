@@ -310,6 +310,13 @@ pub static OPERATIONS: &[Operation] = &[
         "render/reproject.json"
     ),
     operation!(
+        "render", "render", "refine-temporal", "compute_render_ops__refine_temporal",
+        "Refine motion-compensated alpha, depth and normal fields with subpixel sampling, forward-backward consistency, occlusion masks, robust relative-depth alignment, scene-cut reset and protected opaque region constraints.",
+        "render-refine-temporal", dcc_compute_render::temporal::refine,
+        ports::Spec::new("previous", "alpha", ports::Array, "pixels", "image", Some("seconds")),
+        "render/refine-temporal.json"
+    ),
+    operation!(
         "media", "media", "denoise-plan", "compute_media_ops__plan_render_denoise",
         "Build a read-only schema-1 job for an installed CPU Blender denoise provider. No file access, process launch or capability assumption.",
         "media-denoise-plan", dcc_compute_media::plan,

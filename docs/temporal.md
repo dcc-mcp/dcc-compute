@@ -55,3 +55,18 @@ measures viewport performance.
 ```sh
 vx python bindings/tests/benchmark.py LIBRARY render reproject examples/render/reproject.json
 ```
+
+## render refine-temporal
+
+`render refine-temporal` extends the `#46` structured-frame temporal contract with motion-compensated refinement for straight alpha, depth, and optional normal fields. Model inference and frame transport remain outside this kernel.
+
+- **Subpixel sampling & validation**: bilinear sampling over `current_to_previous` displacements in `current_to_previous_xy_down` coordinates with strict bounds checks (no clamping/extrapolation), optional `previous_to_current` forward-backward cycle consistency (`fb_consistency_px`), photometric confidence weighting, and object-ID / visibility occlusion rejection.
+- **Depth units**: `calibrated_metric_m` depths are never rescaled or shifted. `relative_unitless` depths support optional robust median/MAD scale-and-shift alignment on matched valid support when `align_relative_depth` is enabled, reporting alignment parameters and before/after residual MAE.
+- **Scene-cut reset**: explicit `params.reset` or automatic `scene_cut_threshold` bypasses blending and returns current observations verbatim to prevent ghosting.
+- **Protected region constraints**: optional per-pixel `protection` cells carry a stable `region_id`, classification (`unprotected`, `protected_opaque`, `true_hole`, `uncertain_edge`), and `confidence`. Tracked `protected_opaque` interiors recover abrupt dropouts and bound agreeing updates to `protected_max_update`, while `true_hole` and `uncertain_edge` regions remain free to change.
+
+```sh
+vx cargo run --locked -p dcc-compute-cli --no-default-features --features render -- render refine-temporal examples/render/refine-temporal.json
+```
+
+Rust callers use `dcc_compute_render::temporal::refine`. The MCP tool is `compute_render_ops__refine_temporal`.
