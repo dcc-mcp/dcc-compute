@@ -152,10 +152,12 @@ Workspace crate versions and the JSON ABI have separate compatibility rules.
 Push a new stable `vMAJOR.MINOR.PATCH` tag on a commit already in `main`.
 The [release workflow](../.github/workflows/release.yml) resolves the tag,
 builds and checks both native profiles and the offline kit, then verifies
-the exact files in a draft before publication. It downloads them again
-on Windows and Linux, builds offline, links C and C++ consumers, and tests
-the installed clients and mesh worker. Only the publish job has write
-access. The crates remain unpublished on package registries.
+the exact files in a draft before publication. The workflow downloads the
+public assets on Windows and Linux, builds offline, links C and C++
+consumers, and tests the installed clients and mesh worker. macOS regression
+checks run separately on `main`, manual runs and opted-in pull requests.
+Only the publish job has write access. The crates remain unpublished on
+package registries.
 
 If upload is interrupted, rerun failed jobs on the original tag. A retry
 resumes a matching draft after verifying existing files. A conflicting
