@@ -189,3 +189,24 @@ fn fast_plane_cannot_cross_a_stationary_unconstrained_volume() {
     near(r.samples[0].max_penetration_m, 0., 1e-12);
     near(r.evaluation.elements.min_jacobian, 0.994, 1e-12);
 }
+
+#[test]
+fn exact_plane_contact_reports_positive_zero_and_preserves_tiny_depths() {
+    for speed in [0., 1e-15] {
+        let mut q = rest();
+        q.motion.steps = 1;
+        q.motion.gravity_m_s2 = [0.; 3];
+        q.motion.plane = Some(Plane {
+            id: "support".into(),
+            point_m: [0.; 3],
+            normal: [0., 1., 0.],
+            velocity_m_s: [0., speed, 0.],
+            thickness_m: 0.,
+        });
+        let expected = speed * q.motion.dt_s;
+        let r = simulate(q).unwrap();
+        let depth = r.samples[0].predicted_penetration_m;
+        assert_eq!(depth.to_bits(), expected.to_bits());
+        assert_eq!(r.samples[0].contact_count, 3);
+    }
+}

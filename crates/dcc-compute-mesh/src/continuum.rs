@@ -294,7 +294,12 @@ impl Motion {
 fn predict_contact(p: &Plane, positions: [V; 2], start: f64, end: f64, s: &mut Sample) {
     let before = p.gap(positions[0], start);
     let predicted = p.gap(positions[1], end);
-    s.predicted_penetration_m = s.predicted_penetration_m.max(-predicted);
+    // Keep the initial +0.0 on ties. Floating-point max can select either
+    // sign of zero, which changes serialized reports across architectures.
+    let depth = -predicted;
+    if depth > s.predicted_penetration_m {
+        s.predicted_penetration_m = depth;
+    }
     if before > 0. && predicted <= 0. {
         let hit = start + (end - start) * before / (before - predicted);
         s.first_crossing_s = Some(s.first_crossing_s.map_or(hit, |t| t.min(hit)));
