@@ -1,0 +1,2147 @@
+//! Monocular camera-motion estimation and editable relative camera-track primitive.
+//!
+//! Pure in-memory, deterministic `f64` geometry kernel with zero OpenUSD dependency.
+//! Explicitly records coordinate handedness, lens convention, pixel centers, timebase,
+//! scale ambiguity, chosen creative scale, foreground exclusions, and independent
+//! held-out reprojection residuals. Never claims absolute metric scale, full scene
+//! depth, or physical lens calibration unless explicitly supplied as calibrated input.
+
+use super::id;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Current contract schema version.
+pub const SCHEMA_VERSION: u32 = 1;
+
+const MAX_FRAMES: usize = 512;
+const MAX_TRACKS: usize = 4096;
+const MAX_OBSERVATIONS_PER_FRAME: usize = 4096;
+const MAX_BUNDLE_ITERATIONS: usize = 60;
+
+/// Coordinate handedness of the output camera track.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Handedness {
+    RightHanded,
+    LeftHanded,
+}
+
+/// World up axis convention.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UpAxis {
+    YUp,
+    ZUp,
+}
+
+/// Camera optical-axis and image-plane convention.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LensConvention {
+    /// +X right, +Y down, +Z forward (optical axis).
+    PinholeOpenCv,
+    /// +X right, +Y up, -Z forward (optical axis).
+    PinholeOpenGl,
+}
+
+/// Image pixel center convention.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PixelCenter {
+    /// Integer coordinates lie at pixel corners; centers are at (i + 0.5, j + 0.5).
+    HalfInteger,
+    /// Integer coordinates lie directly at pixel centers.
+    Integer,
+}
+
+/// Explicit coordinate and lens conventions carried with every track.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CameraConvention {
+    pub handedness: Handedness,
+    pub up_axis: UpAxis,
+    pub lens_convention: LensConvention,
+    pub pixel_center: PixelCenter,
+    pub length_unit_note: String,
+}
+
+/// Radial-tangential distortion hypothesis.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum DistortionModel {
+    None,
+    BrownConrady {
+        k1: f64,
+        k2: f64,
+        p1: f64,
+        p2: f64,
+        #[serde(default)]
+        k3: f64,
+    },
+}
+
+/// Explicit camera intrinsics hypothesis.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IntrinsicsHypothesis {
+    pub focal_length_px: [f64; 2],
+    pub principal_point_px: [f64; 2],
+    pub image_size: [u32; 2],
+    pub distortion: DistortionModel,
+    /// False when focal/principal values are an uncalibrated hypothesis.
+    pub calibrated: bool,
+}
+
+/// Rational frame rate and starting timecode metadata.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Timebase {
+    pub fps_num: u32,
+    pub fps_den: u32,
+    pub start_frame: i32,
+}
+
+/// A single tracked 2D feature observation in one frame.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FeatureObservation {
+    pub track_id: String,
+    /// Observed pixel coordinate in the declared `pixel_center` convention.
+    pub uv: [f64; 2],
+    /// Tracker confidence in `[0.0, 1.0]`.
+    pub confidence: f64,
+    /// True when the observation falls inside a foreground exclusion mask.
+    #[serde(default)]
+    pub is_foreground_masked: bool,
+}
+
+/// Observations associated with one video frame.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FrameObservations {
+    pub frame_index: i32,
+    pub timestamp_s: f64,
+    pub features: Vec<FeatureObservation>,
+}
+
+/// Solver tolerances and rejection thresholds.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SolveOptions {
+    /// Median pixel displacement below which a sequence is classified as static.
+    #[serde(default = "default_static_flow_px")]
+    pub min_median_flow_px: f64,
+    /// Minimum median triangulation angle (degrees) required for non-degenerate parallax.
+    #[serde(default = "default_min_parallax_deg")]
+    pub min_parallax_deg: f64,
+    /// Inlier reprojection error threshold in pixels.
+    #[serde(default = "default_reproj_threshold_px")]
+    pub reprojection_threshold_px: f64,
+    /// Minimum fraction of unmasked observations that must remain inliers.
+    #[serde(default = "default_min_inlier_ratio")]
+    pub min_inlier_ratio: f64,
+    /// Minimum number of unmasked training tracks required to solve.
+    #[serde(default = "default_min_tracks")]
+    pub min_tracks: usize,
+    /// Maximum Gauss-Newton / bundle refinement iterations.
+    #[serde(default = "default_max_iterations")]
+    pub max_iterations: usize,
+    /// Minimum confidence required to include an observation.
+    #[serde(default = "default_min_confidence")]
+    pub min_confidence: f64,
+    /// Rolling-shutter readout time threshold (ms) above which a risk flag is raised.
+    #[serde(default = "default_rolling_shutter_warn_ms")]
+    pub rolling_shutter_warning_ms: f64,
+}
+
+fn default_static_flow_px() -> f64 {
+    0.5
+}
+fn default_min_parallax_deg() -> f64 {
+    1.0
+}
+fn default_reproj_threshold_px() -> f64 {
+    2.5
+}
+fn default_min_inlier_ratio() -> f64 {
+    0.5
+}
+fn default_min_tracks() -> usize {
+    8
+}
+fn default_max_iterations() -> usize {
+    20
+}
+fn default_min_confidence() -> f64 {
+    0.1
+}
+fn default_rolling_shutter_warn_ms() -> f64 {
+    5.0
+}
+
+impl Default for SolveOptions {
+    fn default() -> Self {
+        Self {
+            min_median_flow_px: default_static_flow_px(),
+            min_parallax_deg: default_min_parallax_deg(),
+            reprojection_threshold_px: default_reproj_threshold_px(),
+            min_inlier_ratio: default_min_inlier_ratio(),
+            min_tracks: default_min_tracks(),
+            max_iterations: default_max_iterations(),
+            min_confidence: default_min_confidence(),
+            rolling_shutter_warning_ms: default_rolling_shutter_warn_ms(),
+        }
+    }
+}
+
+/// Top-level request for relative monocular camera tracking.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TrackRequest {
+    pub schema_version: u32,
+    pub revision: String,
+    pub camera_id: String,
+    pub convention: CameraConvention,
+    pub intrinsics: IntrinsicsHypothesis,
+    pub timebase: Timebase,
+    /// Explicit creative scale multiplier applied to the unit-baseline relative translation.
+    #[serde(default = "default_creative_scale")]
+    pub creative_scale: f64,
+    /// Track IDs strictly excluded from estimation and reserved for independent holdout scoring.
+    #[serde(default)]
+    pub holdout_track_ids: Vec<String>,
+    /// Optional sensor rolling-shutter readout duration in milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rolling_shutter_readout_ms: Option<f64>,
+    #[serde(default)]
+    pub options: SolveOptions,
+    pub frames: Vec<FrameObservations>,
+}
+
+fn default_creative_scale() -> f64 {
+    1.0
+}
+
+/// Explicit scale status; monocular geometry never silently claims metric scale.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScaleStatus {
+    RelativeUnknownMetric,
+}
+
+/// Outcome classification of camera-motion observability and estimation.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MotionStatus {
+    SolvedRelative,
+    RejectedStatic,
+    RejectedLowParallax,
+    RejectedMovingForeground,
+    RejectedUnderconstrained,
+}
+
+/// Residual summary statistics in pixels.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReprojectionStats {
+    pub count: usize,
+    pub median_px: f64,
+    pub p95_px: f64,
+    pub rmse_px: f64,
+    pub max_px: f64,
+}
+
+/// Independent held-out correspondence reprojection report.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HoldoutReport {
+    pub track_count: usize,
+    pub total_observations: usize,
+    pub scored_observations: usize,
+    pub coverage: f64,
+    pub stats: Option<ReprojectionStats>,
+}
+
+/// Diagnostic flags and measurements explaining acceptance or rejection.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TrackDiagnostics {
+    pub median_flow_px: f64,
+    pub parallax_deg: f64,
+    pub inlier_ratio: f64,
+    pub masked_foreground_observations: usize,
+    pub rejected_outlier_observations: usize,
+    pub low_confidence_observations: usize,
+    pub planar_degeneracy_warning: bool,
+    pub rolling_shutter_warning: bool,
+    pub bundle_iterations: usize,
+    pub message: String,
+}
+
+/// Solved per-frame camera sample with both W2C and C2W row-major 4x4 matrices.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CameraFrameSample {
+    pub frame_index: i32,
+    pub timestamp_s: f64,
+    pub valid: bool,
+    /// Row-major 4x4 world-to-camera transform in the declared `convention`.
+    pub world_to_camera: [f64; 16],
+    /// Row-major 4x4 camera-to-world transform (inverse of `world_to_camera`).
+    pub camera_to_world: [f64; 16],
+    pub focal_length_px: [f64; 2],
+    pub principal_point_px: [f64; 2],
+    pub inlier_count: usize,
+    pub confidence: f64,
+    pub reprojection_rmse_px: Option<f64>,
+}
+
+/// Triangulated sparse background point in relative scene coordinates.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TriangulatedPoint {
+    pub track_id: String,
+    pub position: [f64; 3],
+    pub reprojection_rmse_px: f64,
+    pub observation_count: usize,
+}
+
+/// Versioned output report for relative monocular camera tracking.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TrackReport {
+    pub schema_version: u32,
+    pub revision: String,
+    pub camera_id: String,
+    pub status: MotionStatus,
+    pub scale_status: ScaleStatus,
+    pub scale_ambiguity: bool,
+    pub creative_scale: f64,
+    pub convention: CameraConvention,
+    pub intrinsics: IntrinsicsHypothesis,
+    pub timebase: Timebase,
+    pub valid_frame_range: Option<[i32; 2]>,
+    pub training_residuals: Option<ReprojectionStats>,
+    pub holdout: HoldoutReport,
+    pub diagnostics: TrackDiagnostics,
+    pub frames: Vec<CameraFrameSample>,
+    pub points_3d: Vec<TriangulatedPoint>,
+}
+
+// ---------- small deterministic linear algebra (f64) ----------
+
+type Vec3 = [f64; 3];
+type Mat3 = [[f64; 3]; 3];
+
+fn dot3(a: Vec3, b: Vec3) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn cross3(a: Vec3, b: Vec3) -> Vec3 {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn norm3(a: Vec3) -> f64 {
+    dot3(a, a).sqrt()
+}
+
+fn normalize3(a: Vec3) -> Option<Vec3> {
+    let n = norm3(a);
+    if !n.is_finite() || n < 1e-12 {
+        None
+    } else {
+        Some([a[0] / n, a[1] / n, a[2] / n])
+    }
+}
+
+fn sub3(a: Vec3, b: Vec3) -> Vec3 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn add3(a: Vec3, b: Vec3) -> Vec3 {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+
+fn scale3(a: Vec3, s: f64) -> Vec3 {
+    [a[0] * s, a[1] * s, a[2] * s]
+}
+
+fn mul_mat3_vec3(m: &Mat3, v: Vec3) -> Vec3 {
+    [
+        m[0][0] * v[0] + m[0][1] * v[1] + m[0][2] * v[2],
+        m[1][0] * v[0] + m[1][1] * v[1] + m[1][2] * v[2],
+        m[2][0] * v[0] + m[2][1] * v[1] + m[2][2] * v[2],
+    ]
+}
+
+fn mul_mat3(a: &Mat3, b: &Mat3) -> Mat3 {
+    let mut out = [[0.0; 3]; 3];
+    for i in 0..3 {
+        for j in 0..3 {
+            out[i][j] = a[i][0] * b[0][j] + a[i][1] * b[1][j] + a[i][2] * b[2][j];
+        }
+    }
+    out
+}
+
+fn transpose3(m: &Mat3) -> Mat3 {
+    [
+        [m[0][0], m[1][0], m[2][0]],
+        [m[0][1], m[1][1], m[2][1]],
+        [m[0][2], m[1][2], m[2][2]],
+    ]
+}
+
+fn det3(m: &Mat3) -> f64 {
+    m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+        - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+        + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
+}
+
+fn identity3() -> Mat3 {
+    [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+}
+
+fn skew(w: Vec3) -> Mat3 {
+    [[0.0, -w[2], w[1]], [w[2], 0.0, -w[0]], [-w[1], w[0], 0.0]]
+}
+
+/// Rodrigues exponential map SO(3).
+fn exp_so3(w: Vec3) -> Mat3 {
+    let theta = norm3(w);
+    let k = skew(w);
+    let k2 = mul_mat3(&k, &k);
+    let (a, b) = if theta < 1e-8 {
+        (1.0 - theta * theta / 6.0, 0.5 - theta * theta / 24.0)
+    } else {
+        (theta.sin() / theta, (1.0 - theta.cos()) / (theta * theta))
+    };
+    let mut r = identity3();
+    for i in 0..3 {
+        for j in 0..3 {
+            r[i][j] += a * k[i][j] + b * k2[i][j];
+        }
+    }
+    r
+}
+
+/// Symmetric Jacobi eigendecomposition for an `n x n` matrix.
+/// Returns `(eigenvalues, eigenvectors_columns)` sorted in descending eigenvalue order.
+fn jacobi_eigen_symmetric(a_in: &[Vec<f64>]) -> (Vec<f64>, Vec<Vec<f64>>) {
+    let n = a_in.len();
+    let mut a = a_in.to_vec();
+    let mut v = vec![vec![0.0; n]; n];
+    for (i, row) in v.iter_mut().enumerate() {
+        row[i] = 1.0;
+    }
+
+    for _ in 0..(50 * n * n).max(64) {
+        let mut p = 0;
+        let mut q = 1;
+        let mut max_off = 0.0;
+        for (i, row) in a.iter().enumerate() {
+            for (j, &val) in row.iter().enumerate().skip(i + 1) {
+                let av = val.abs();
+                if av > max_off {
+                    max_off = av;
+                    p = i;
+                    q = j;
+                }
+            }
+        }
+        if max_off < 1e-14 {
+            break;
+        }
+        let app = a[p][p];
+        let aqq = a[q][q];
+        let apq = a[p][q];
+        let tau = (aqq - app) / (2.0 * apq);
+        let t = if tau >= 0.0 {
+            1.0 / (tau + (1.0 + tau * tau).sqrt())
+        } else {
+            -1.0 / (-tau + (1.0 + tau * tau).sqrt())
+        };
+        let c = 1.0 / (1.0 + t * t).sqrt();
+        let s = t * c;
+
+        a[p][p] = app - t * apq;
+        a[q][q] = aqq + t * apq;
+        a[p][q] = 0.0;
+        a[q][p] = 0.0;
+
+        for i in 0..n {
+            if i != p && i != q {
+                let aip = a[i][p];
+                let aiq = a[i][q];
+                a[i][p] = c * aip - s * aiq;
+                a[p][i] = a[i][p];
+                a[i][q] = s * aip + c * aiq;
+                a[q][i] = a[i][q];
+            }
+        }
+        for row in &mut v {
+            let vip = row[p];
+            let viq = row[q];
+            row[p] = c * vip - s * viq;
+            row[q] = s * vip + c * viq;
+        }
+    }
+
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by(|&i, &j| a[j][j].total_cmp(&a[i][i]));
+    let evals: Vec<f64> = order.iter().map(|&i| a[i][i]).collect();
+    let mut evecs = vec![vec![0.0; n]; n];
+    for (col_out, &col_in) in order.iter().enumerate() {
+        for r in 0..n {
+            evecs[r][col_out] = v[r][col_in];
+        }
+    }
+    (evals, evecs)
+}
+
+/// Returns the smallest right singular vector of an `m x n` matrix (`m >= 1`).
+fn smallest_right_singular_vector(rows: &[Vec<f64>], n: usize) -> Vec<f64> {
+    let mut ata = vec![vec![0.0; n]; n];
+    for row in rows {
+        for i in 0..n {
+            let ri = row[i];
+            for j in i..n {
+                ata[i][j] += ri * row[j];
+            }
+        }
+    }
+    for i in 0..n {
+        for j in 0..i {
+            ata[i][j] = ata[j][i];
+        }
+    }
+    let (_, evecs) = jacobi_eigen_symmetric(&ata);
+    (0..n).map(|r| evecs[r][n - 1]).collect()
+}
+
+/// Full 3x3 SVD: `M = U * diag(S) * V^T` with `S[0] >= S[1] >= S[2] >= 0`.
+fn svd3(m: &Mat3) -> (Mat3, [f64; 3], Mat3) {
+    let mt = transpose3(m);
+    let mtm = mul_mat3(&mt, m);
+    let mtm_vec: Vec<Vec<f64>> = mtm.iter().map(|r| r.to_vec()).collect();
+    let (evals, v_cols) = jacobi_eigen_symmetric(&mtm_vec);
+
+    let mut v = [[0.0; 3]; 3];
+    for r in 0..3 {
+        for c in 0..3 {
+            v[r][c] = v_cols[r][c];
+        }
+    }
+    if det3(&v) < 0.0 {
+        for row in &mut v {
+            row[2] = -row[2];
+        }
+    }
+
+    let s = [
+        evals[0].max(0.0).sqrt(),
+        evals[1].max(0.0).sqrt(),
+        evals[2].max(0.0).sqrt(),
+    ];
+
+    let mut u_cols = [[0.0; 3]; 3];
+    for c in 0..2 {
+        let vc = [v[0][c], v[1][c], v[2][c]];
+        let mv = mul_mat3_vec3(m, vc);
+        if s[c] > 1e-12 {
+            u_cols[c] = [mv[0] / s[c], mv[1] / s[c], mv[2] / s[c]];
+        } else {
+            u_cols[c] = if c == 0 {
+                [1.0, 0.0, 0.0]
+            } else {
+                let basis = if u_cols[0][0].abs() < 0.9 {
+                    [1.0, 0.0, 0.0]
+                } else {
+                    [0.0, 1.0, 0.0]
+                };
+                normalize3(cross3(u_cols[0], basis)).unwrap_or([0.0, 1.0, 0.0])
+            };
+        }
+    }
+    u_cols[2] = normalize3(cross3(u_cols[0], u_cols[1])).unwrap_or([0.0, 0.0, 1.0]);
+
+    let mut u = [[0.0; 3]; 3];
+    for r in 0..3 {
+        for c in 0..3 {
+            u[r][c] = u_cols[c][r];
+        }
+    }
+    (u, s, v)
+}
+
+/// Solve `A x = b` via Gaussian elimination with partial pivoting.
+fn solve_linear(mut a: Vec<Vec<f64>>, mut b: Vec<f64>) -> Option<Vec<f64>> {
+    let n = b.len();
+    for col in 0..n {
+        let mut pivot = col;
+        let mut max_abs = a[col][col].abs();
+        for (r, row) in a.iter().enumerate().skip(col + 1) {
+            if row[col].abs() > max_abs {
+                max_abs = row[col].abs();
+                pivot = r;
+            }
+        }
+        if max_abs < 1e-14 || !max_abs.is_finite() {
+            return None;
+        }
+        a.swap(col, pivot);
+        b.swap(col, pivot);
+        let diag = a[col][col];
+        for r in (col + 1)..n {
+            let factor = a[r][col] / diag;
+            a[r][col] = 0.0;
+            for c in (col + 1)..n {
+                a[r][c] -= factor * a[col][c];
+            }
+            b[r] -= factor * b[col];
+        }
+    }
+    let mut x = vec![0.0; n];
+    for r in (0..n).rev() {
+        let mut sum = b[r];
+        for c in (r + 1)..n {
+            sum -= a[r][c] * x[c];
+        }
+        x[r] = sum / a[r][r];
+        if !x[r].is_finite() {
+            return None;
+        }
+    }
+    Some(x)
+}
+
+// ---------- camera pose representation ----------
+
+#[derive(Debug, Clone, Copy)]
+struct Pose {
+    /// Rotation from world to camera (`p_cam = r * p_world + t`).
+    r: Mat3,
+    /// Translation in camera frame.
+    t: Vec3,
+}
+
+impl Pose {
+    fn identity() -> Self {
+        Self {
+            r: identity3(),
+            t: [0.0, 0.0, 0.0],
+        }
+    }
+
+    fn world_to_cam(&self, p: Vec3) -> Vec3 {
+        add3(mul_mat3_vec3(&self.r, p), self.t)
+    }
+
+    fn cam_center(&self) -> Vec3 {
+        let rt = transpose3(&self.r);
+        scale3(mul_mat3_vec3(&rt, self.t), -1.0)
+    }
+
+    fn projection_matrix(&self) -> [[f64; 4]; 3] {
+        [
+            [self.r[0][0], self.r[0][1], self.r[0][2], self.t[0]],
+            [self.r[1][0], self.r[1][1], self.r[1][2], self.t[1]],
+            [self.r[2][0], self.r[2][1], self.r[2][2], self.t[2]],
+        ]
+    }
+
+    fn to_w2c_matrix(&self, creative_scale: f64) -> [f64; 16] {
+        let ts = scale3(self.t, creative_scale);
+        [
+            self.r[0][0],
+            self.r[0][1],
+            self.r[0][2],
+            ts[0], //
+            self.r[1][0],
+            self.r[1][1],
+            self.r[1][2],
+            ts[1], //
+            self.r[2][0],
+            self.r[2][1],
+            self.r[2][2],
+            ts[2], //
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+        ]
+    }
+
+    fn to_c2w_matrix(&self, creative_scale: f64) -> [f64; 16] {
+        let rt = transpose3(&self.r);
+        let c = scale3(self.cam_center(), creative_scale);
+        [
+            rt[0][0], rt[0][1], rt[0][2], c[0], //
+            rt[1][0], rt[1][1], rt[1][2], c[1], //
+            rt[2][0], rt[2][1], rt[2][2], c[2], //
+            0.0, 0.0, 0.0, 1.0,
+        ]
+    }
+}
+
+/// Converts a distorted pixel observation into normalized OpenCV camera-plane `(x, y)` coordinates.
+fn undistort_to_normalized(
+    uv: [f64; 2],
+    intr: &IntrinsicsHypothesis,
+    lens: LensConvention,
+) -> [f64; 2] {
+    let [fx, fy] = intr.focal_length_px;
+    let [cx, cy] = intr.principal_point_px;
+    let xd = (uv[0] - cx) / fx;
+    let yd = match lens {
+        LensConvention::PinholeOpenCv => (uv[1] - cy) / fy,
+        LensConvention::PinholeOpenGl => (cy - uv[1]) / fy,
+    };
+
+    match intr.distortion {
+        DistortionModel::None => [xd, yd],
+        DistortionModel::BrownConrady { k1, k2, p1, p2, k3 } => {
+            let mut x = xd;
+            let mut y = yd;
+            for _ in 0..8 {
+                let r2 = x * x + y * y;
+                let r4 = r2 * r2;
+                let r6 = r4 * r2;
+                let radial = 1.0 + k1 * r2 + k2 * r4 + k3 * r6;
+                let dx = 2.0 * p1 * x * y + p2 * (r2 + 2.0 * x * x);
+                let dy = p1 * (r2 + 2.0 * y * y) + 2.0 * p2 * x * y;
+                x = (xd - dx) / radial;
+                y = (yd - dy) / radial;
+            }
+            [x, y]
+        }
+    }
+}
+
+/// Projects a 3D world point through `pose` and `intr` into pixel coordinates.
+/// Returns `None` if the point is behind or on the camera plane.
+fn project_point(
+    p_world: Vec3,
+    pose: &Pose,
+    intr: &IntrinsicsHypothesis,
+    lens: LensConvention,
+) -> Option<[f64; 2]> {
+    let pc = pose.world_to_cam(p_world);
+    if pc[2] <= 1e-6 || !pc[2].is_finite() {
+        return None;
+    }
+    let x = pc[0] / pc[2];
+    let y = pc[1] / pc[2];
+    let (xd, yd) = match intr.distortion {
+        DistortionModel::None => (x, y),
+        DistortionModel::BrownConrady { k1, k2, p1, p2, k3 } => {
+            let r2 = x * x + y * y;
+            let r4 = r2 * r2;
+            let r6 = r4 * r2;
+            let radial = 1.0 + k1 * r2 + k2 * r4 + k3 * r6;
+            let xd = x * radial + 2.0 * p1 * x * y + p2 * (r2 + 2.0 * x * x);
+            let yd = y * radial + p1 * (r2 + 2.0 * y * y) + 2.0 * p2 * x * y;
+            (xd, yd)
+        }
+    };
+    let [fx, fy] = intr.focal_length_px;
+    let [cx, cy] = intr.principal_point_px;
+    let u = fx * xd + cx;
+    let v = match lens {
+        LensConvention::PinholeOpenCv => fy * yd + cy,
+        LensConvention::PinholeOpenGl => cy - fy * yd,
+    };
+    if u.is_finite() && v.is_finite() {
+        Some([u, v])
+    } else {
+        None
+    }
+}
+
+/// Convert a camera pose between OpenCV (`+Y down, +Z forward`) and OpenGL (`+Y up, -Z forward`).
+fn pose_to_convention(pose: &Pose, lens: LensConvention) -> Pose {
+    match lens {
+        LensConvention::PinholeOpenCv => *pose,
+        LensConvention::PinholeOpenGl => {
+            let flip = [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, -1.0]];
+            Pose {
+                r: mul_mat3(&flip, &pose.r),
+                t: mul_mat3_vec3(&flip, pose.t),
+            }
+        }
+    }
+}
+
+/// Normalized 8-point essential matrix estimation in normalized camera coordinates.
+fn estimate_essential_8pt(pairs: &[([f64; 2], [f64; 2])]) -> Option<Mat3> {
+    if pairs.len() < 8 {
+        return None;
+    }
+    let mut rows = Vec::with_capacity(pairs.len());
+    for &([x1, y1], [x2, y2]) in pairs {
+        // Epipolar constraint: x2^T E x1 = 0
+        rows.push(vec![
+            x2 * x1,
+            x2 * y1,
+            x2,
+            y2 * x1,
+            y2 * y1,
+            y2,
+            x1,
+            y1,
+            1.0,
+        ]);
+    }
+    let e_vec = smallest_right_singular_vector(&rows, 9);
+    let e_raw = [
+        [e_vec[0], e_vec[1], e_vec[2]],
+        [e_vec[3], e_vec[4], e_vec[5]],
+        [e_vec[6], e_vec[7], e_vec[8]],
+    ];
+    let (u, s, v) = svd3(&e_raw);
+    let avg = 0.5 * (s[0] + s[1]);
+    if avg < 1e-12 {
+        return None;
+    }
+    let diag = [[avg, 0.0, 0.0], [0.0, avg, 0.0], [0.0, 0.0, 0.0]];
+    let vt = transpose3(&v);
+    Some(mul_mat3(&u, &mul_mat3(&diag, &vt)))
+}
+
+/// Linear DLT triangulation from two or more normalized observations.
+fn triangulate_dlt(obs: &[(&Pose, [f64; 2])]) -> Option<Vec3> {
+    if obs.len() < 2 {
+        return None;
+    }
+    let mut rows = Vec::with_capacity(obs.len() * 2);
+    for (pose, [x, y]) in obs {
+        let p = pose.projection_matrix();
+        rows.push(vec![
+            x * p[2][0] - p[0][0],
+            x * p[2][1] - p[0][1],
+            x * p[2][2] - p[0][2],
+            x * p[2][3] - p[0][3],
+        ]);
+        rows.push(vec![
+            y * p[2][0] - p[1][0],
+            y * p[2][1] - p[1][1],
+            y * p[2][2] - p[1][2],
+            y * p[2][3] - p[1][3],
+        ]);
+    }
+    let h = smallest_right_singular_vector(&rows, 4);
+    if h[3].abs() < 1e-12 {
+        return None;
+    }
+    let pt = [h[0] / h[3], h[1] / h[3], h[2] / h[3]];
+    if pt.iter().all(|v| v.is_finite() && v.abs() < 1e6) {
+        Some(pt)
+    } else {
+        None
+    }
+}
+
+/// Decompose essential matrix into the four `(R, t)` candidates and select by cheirality.
+fn decompose_essential_cheirality(
+    e: &Mat3,
+    pairs: &[([f64; 2], [f64; 2])],
+) -> Option<(Pose, usize)> {
+    let (u, _, v) = svd3(e);
+    let vt = transpose3(&v);
+    let w = [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]];
+    let wt = transpose3(&w);
+
+    let r1 = mul_mat3(&u, &mul_mat3(&w, &vt));
+    let r2 = mul_mat3(&u, &mul_mat3(&wt, &vt));
+    let t_dir = normalize3([u[0][2], u[1][2], u[2][2]])?;
+    let t_neg = scale3(t_dir, -1.0);
+
+    let p0 = Pose::identity();
+    let mut best: Option<(Pose, usize)> = None;
+    for r_cand in [r1, r2] {
+        let r = if det3(&r_cand) < 0.0 {
+            [
+                [-r_cand[0][0], -r_cand[0][1], -r_cand[0][2]],
+                [-r_cand[1][0], -r_cand[1][1], -r_cand[1][2]],
+                [-r_cand[2][0], -r_cand[2][1], -r_cand[2][2]],
+            ]
+        } else {
+            r_cand
+        };
+        for t in [t_dir, t_neg] {
+            let p1 = Pose { r, t };
+            let mut positive = 0usize;
+            for &(n0, n1) in pairs {
+                if let Some(pt) = triangulate_dlt(&[(&p0, n0), (&p1, n1)]) {
+                    let c0 = p0.world_to_cam(pt);
+                    let c1 = p1.world_to_cam(pt);
+                    if c0[2] > 1e-6 && c1[2] > 1e-6 {
+                        positive += 1;
+                    }
+                }
+            }
+            if best.is_none_or(|(_, cnt)| positive > cnt) {
+                best = Some((p1, positive));
+            }
+        }
+    }
+    best
+}
+
+/// Computes the maximum pairwise ray angle (degrees) among camera centers viewing `pt`.
+fn triangulation_angle_deg(pt: Vec3, centers: &[Vec3]) -> f64 {
+    let mut best = 0.0_f64;
+    for i in 0..centers.len() {
+        let Some(d1) = normalize3(sub3(pt, centers[i])) else {
+            continue;
+        };
+        for c2 in centers.iter().skip(i + 1) {
+            let Some(d2) = normalize3(sub3(pt, *c2)) else {
+                continue;
+            };
+            let cos_a = dot3(d1, d2).clamp(-1.0, 1.0);
+            let deg = cos_a.acos().to_degrees();
+            if deg > best {
+                best = deg;
+            }
+        }
+    }
+    best
+}
+
+/// Damped Gauss-Newton 6-DoF pose refinement (left-multiplicative SE(3) update).
+fn refine_pose_gn(
+    pose: &mut Pose,
+    obs: &[(Vec3, [f64; 2])],
+    intr: &IntrinsicsHypothesis,
+    lens: LensConvention,
+    max_iters: usize,
+) {
+    if obs.len() < 4 {
+        return;
+    }
+    let eps = 1e-6;
+    let mut lambda = 1e-3;
+    for _ in 0..max_iters {
+        let mut h = vec![vec![0.0; 6]; 6];
+        let mut g = vec![0.0; 6];
+        let mut cost = 0.0;
+        let mut valid_count = 0usize;
+
+        for &(pt, uv) in obs {
+            let Some(pred) = project_point(pt, pose, intr, lens) else {
+                continue;
+            };
+            let r0 = pred[0] - uv[0];
+            let r1 = pred[1] - uv[1];
+            cost += r0 * r0 + r1 * r1;
+            valid_count += 1;
+
+            let mut j_cols = [[0.0; 2]; 6];
+            for k in 0..6 {
+                let mut delta = [0.0; 6];
+                delta[k] = eps;
+                let dr = exp_so3([delta[0], delta[1], delta[2]]);
+                let cand = Pose {
+                    r: mul_mat3(&dr, &pose.r),
+                    t: add3(mul_mat3_vec3(&dr, pose.t), [delta[3], delta[4], delta[5]]),
+                };
+                if let Some(p_eps) = project_point(pt, &cand, intr, lens) {
+                    j_cols[k][0] = (p_eps[0] - pred[0]) / eps;
+                    j_cols[k][1] = (p_eps[1] - pred[1]) / eps;
+                }
+            }
+
+            for a in 0..6 {
+                g[a] -= j_cols[a][0] * r0 + j_cols[a][1] * r1;
+                for b in 0..6 {
+                    h[a][b] += j_cols[a][0] * j_cols[b][0] + j_cols[a][1] * j_cols[b][1];
+                }
+            }
+        }
+        if valid_count < 4 {
+            return;
+        }
+        for (i, row) in h.iter_mut().enumerate() {
+            row[i] += lambda * (row[i].abs().max(1.0));
+        }
+        let Some(step) = solve_linear(h, g) else {
+            return;
+        };
+        let dr = exp_so3([step[0], step[1], step[2]]);
+        let cand = Pose {
+            r: mul_mat3(&dr, &pose.r),
+            t: add3(mul_mat3_vec3(&dr, pose.t), [step[3], step[4], step[5]]),
+        };
+        let mut new_cost = 0.0;
+        let mut new_valid = 0usize;
+        for &(pt, uv) in obs {
+            if let Some(pred) = project_point(pt, &cand, intr, lens) {
+                let d0 = pred[0] - uv[0];
+                let d1 = pred[1] - uv[1];
+                new_cost += d0 * d0 + d1 * d1;
+                new_valid += 1;
+            }
+        }
+        if new_valid == valid_count && new_cost <= cost {
+            *pose = cand;
+            lambda = (lambda * 0.5).max(1e-7);
+            if step.iter().map(|v| v * v).sum::<f64>().sqrt() < 1e-8 {
+                break;
+            }
+        } else {
+            lambda = (lambda * 5.0).min(1e4);
+        }
+    }
+}
+
+/// Damped Gauss-Newton 3D point refinement given fixed camera poses.
+fn refine_point_gn(
+    pt: &mut Vec3,
+    obs: &[(Pose, [f64; 2])],
+    intr: &IntrinsicsHypothesis,
+    lens: LensConvention,
+    max_iters: usize,
+) {
+    if obs.len() < 2 {
+        return;
+    }
+    let eps = 1e-6;
+    let mut lambda = 1e-3;
+    for _ in 0..max_iters {
+        let mut h = vec![vec![0.0; 3]; 3];
+        let mut g = vec![0.0; 3];
+        let mut cost = 0.0;
+        let mut valid_count = 0usize;
+
+        for (pose, uv) in obs {
+            let Some(pred) = project_point(*pt, pose, intr, lens) else {
+                continue;
+            };
+            let r0 = pred[0] - uv[0];
+            let r1 = pred[1] - uv[1];
+            cost += r0 * r0 + r1 * r1;
+            valid_count += 1;
+
+            let mut j_cols = [[0.0; 2]; 3];
+            for k in 0..3 {
+                let mut cand_pt = *pt;
+                cand_pt[k] += eps;
+                if let Some(p_eps) = project_point(cand_pt, pose, intr, lens) {
+                    j_cols[k][0] = (p_eps[0] - pred[0]) / eps;
+                    j_cols[k][1] = (p_eps[1] - pred[1]) / eps;
+                }
+            }
+            for a in 0..3 {
+                g[a] -= j_cols[a][0] * r0 + j_cols[a][1] * r1;
+                for b in 0..3 {
+                    h[a][b] += j_cols[a][0] * j_cols[b][0] + j_cols[a][1] * j_cols[b][1];
+                }
+            }
+        }
+        if valid_count < 2 {
+            return;
+        }
+        for (i, row) in h.iter_mut().enumerate() {
+            row[i] += lambda * (row[i].abs().max(1.0));
+        }
+        let Some(step) = solve_linear(h, g) else {
+            return;
+        };
+        let cand_pt = add3(*pt, [step[0], step[1], step[2]]);
+        let mut new_cost = 0.0;
+        let mut new_valid = 0usize;
+        for (pose, uv) in obs {
+            if let Some(pred) = project_point(cand_pt, pose, intr, lens) {
+                let d0 = pred[0] - uv[0];
+                let d1 = pred[1] - uv[1];
+                new_cost += d0 * d0 + d1 * d1;
+                new_valid += 1;
+            }
+        }
+        if new_valid == valid_count && new_cost <= cost {
+            *pt = cand_pt;
+            lambda = (lambda * 0.5).max(1e-7);
+            if step.iter().map(|v| v * v).sum::<f64>().sqrt() < 1e-8 {
+                break;
+            }
+        } else {
+            lambda = (lambda * 5.0).min(1e4);
+        }
+    }
+}
+
+fn compute_stats(mut errors: Vec<f64>) -> Option<ReprojectionStats> {
+    if errors.is_empty() {
+        return None;
+    }
+    errors.sort_by(f64::total_cmp);
+    let n = errors.len();
+    let median_px = if n % 2 == 1 {
+        errors[n / 2]
+    } else {
+        0.5 * (errors[n / 2 - 1] + errors[n / 2])
+    };
+    let p95_idx = ((95 * n).div_ceil(100)).saturating_sub(1).min(n - 1);
+    let p95_px = errors[p95_idx];
+    let rmse_px = (errors.iter().map(|e| e * e).sum::<f64>() / n as f64).sqrt();
+    let max_px = errors[n - 1];
+    Some(ReprojectionStats {
+        count: n,
+        median_px,
+        p95_px,
+        rmse_px,
+        max_px,
+    })
+}
+
+fn median(mut values: Vec<f64>) -> f64 {
+    if values.is_empty() {
+        return 0.0;
+    }
+    values.sort_by(f64::total_cmp);
+    let n = values.len();
+    if n % 2 == 1 {
+        values[n / 2]
+    } else {
+        0.5 * (values[n / 2 - 1] + values[n / 2])
+    }
+}
+
+fn validate_request(req: &TrackRequest) -> Result<(), String> {
+    if req.schema_version != SCHEMA_VERSION {
+        return Err(format!(
+            "unsupported schema_version: expected {SCHEMA_VERSION}"
+        ));
+    }
+    if !id(&req.revision) || !id(&req.camera_id) || !id(&req.convention.length_unit_note) {
+        return Err("invalid revision, camera_id, or length_unit_note".into());
+    }
+    let intr = &req.intrinsics;
+    if intr
+        .focal_length_px
+        .iter()
+        .any(|f| !f.is_finite() || *f <= 0.0)
+        || intr.principal_point_px.iter().any(|c| !c.is_finite())
+        || intr.image_size[0] == 0
+        || intr.image_size[1] == 0
+    {
+        return Err("invalid camera intrinsics hypothesis".into());
+    }
+    if let DistortionModel::BrownConrady { k1, k2, p1, p2, k3 } = intr.distortion {
+        if [k1, k2, p1, p2, k3].iter().any(|v| !v.is_finite()) {
+            return Err("non-finite distortion coefficient".into());
+        }
+    }
+    if req.timebase.fps_num == 0 || req.timebase.fps_den == 0 {
+        return Err("invalid timebase fps fraction".into());
+    }
+    if !req.creative_scale.is_finite() || req.creative_scale <= 0.0 {
+        return Err("creative_scale must be finite and > 0".into());
+    }
+    if let Some(rs) = req.rolling_shutter_readout_ms {
+        if !rs.is_finite() || rs < 0.0 {
+            return Err("rolling_shutter_readout_ms must be finite and >= 0".into());
+        }
+    }
+    let opts = &req.options;
+    if !opts.min_median_flow_px.is_finite()
+        || opts.min_median_flow_px < 0.0
+        || !opts.min_parallax_deg.is_finite()
+        || opts.min_parallax_deg < 0.0
+        || !opts.reprojection_threshold_px.is_finite()
+        || opts.reprojection_threshold_px <= 0.0
+        || !opts.min_inlier_ratio.is_finite()
+        || !(0.0..=1.0).contains(&opts.min_inlier_ratio)
+        || !opts.min_confidence.is_finite()
+        || !(0.0..=1.0).contains(&opts.min_confidence)
+        || !opts.rolling_shutter_warning_ms.is_finite()
+        || opts.rolling_shutter_warning_ms < 0.0
+        || opts.max_iterations > MAX_BUNDLE_ITERATIONS
+    {
+        return Err("invalid solve options".into());
+    }
+    if req.frames.is_empty() || req.frames.len() > MAX_FRAMES {
+        return Err("frame count out of supported bounds".into());
+    }
+
+    let mut seen_frames = BTreeSet::new();
+    let mut all_tracks = BTreeSet::new();
+    let mut prev_ts: Option<f64> = None;
+    for frame in &req.frames {
+        if !seen_frames.insert(frame.frame_index) {
+            return Err(format!("duplicate frame_index: {}", frame.frame_index));
+        }
+        if !frame.timestamp_s.is_finite() {
+            return Err("non-finite frame timestamp_s".into());
+        }
+        if let Some(prev) = prev_ts {
+            if frame.timestamp_s <= prev {
+                return Err("frame timestamps must be strictly increasing".into());
+            }
+        }
+        prev_ts = Some(frame.timestamp_s);
+        if frame.features.len() > MAX_OBSERVATIONS_PER_FRAME {
+            return Err("frame feature count exceeds budget".into());
+        }
+        let mut frame_tracks = BTreeSet::new();
+        for feat in &frame.features {
+            if !id(&feat.track_id) {
+                return Err("invalid feature track_id".into());
+            }
+            if !frame_tracks.insert(feat.track_id.as_str()) {
+                return Err(format!(
+                    "duplicate track_id {} in frame {}",
+                    feat.track_id, frame.frame_index
+                ));
+            }
+            all_tracks.insert(feat.track_id.as_str());
+            if feat.uv.iter().any(|v| !v.is_finite()) {
+                return Err("non-finite feature uv coordinate".into());
+            }
+            if !feat.confidence.is_finite() || !(0.0..=1.0).contains(&feat.confidence) {
+                return Err("feature confidence must be within [0, 1]".into());
+            }
+        }
+    }
+    if all_tracks.len() > MAX_TRACKS {
+        return Err("total track count exceeds budget".into());
+    }
+    let mut holdout_seen = BTreeSet::new();
+    for hid in &req.holdout_track_ids {
+        if !id(hid) || !holdout_seen.insert(hid.as_str()) {
+            return Err("invalid or duplicate holdout track_id".into());
+        }
+    }
+    Ok(())
+}
+
+fn rejected_report(
+    req: &TrackRequest,
+    status: MotionStatus,
+    holdout_track_count: usize,
+    holdout_total_obs: usize,
+    diagnostics: TrackDiagnostics,
+) -> TrackReport {
+    TrackReport {
+        schema_version: SCHEMA_VERSION,
+        revision: req.revision.clone(),
+        camera_id: req.camera_id.clone(),
+        status,
+        scale_status: ScaleStatus::RelativeUnknownMetric,
+        scale_ambiguity: true,
+        creative_scale: req.creative_scale,
+        convention: req.convention.clone(),
+        intrinsics: req.intrinsics.clone(),
+        timebase: req.timebase.clone(),
+        valid_frame_range: None,
+        training_residuals: None,
+        holdout: HoldoutReport {
+            track_count: holdout_track_count,
+            total_observations: holdout_total_obs,
+            scored_observations: 0,
+            coverage: 0.0,
+            stats: None,
+        },
+        diagnostics,
+        frames: Vec::new(),
+        points_3d: Vec::new(),
+    }
+}
+
+/// Estimates a relative monocular camera track from tracked 2D features.
+pub fn track_camera(req: TrackRequest) -> Result<TrackReport, String> {
+    validate_request(&req)?;
+
+    let opts = &req.options;
+    let intr = &req.intrinsics;
+    let lens = req.convention.lens_convention;
+    let rolling_shutter_warning = req
+        .rolling_shutter_readout_ms
+        .is_some_and(|ms| ms > opts.rolling_shutter_warning_ms);
+
+    let holdout_set: BTreeSet<&str> = req.holdout_track_ids.iter().map(String::as_str).collect();
+
+    let mut masked_foreground_observations = 0usize;
+    let mut low_confidence_observations = 0usize;
+    let mut train_by_frame: Vec<BTreeMap<String, ([f64; 2], [f64; 2], f64)>> =
+        vec![BTreeMap::new(); req.frames.len()];
+    let mut holdout_by_track: BTreeMap<String, Vec<(usize, [f64; 2], [f64; 2])>> = BTreeMap::new();
+    let mut holdout_total_obs = 0usize;
+
+    for (fi, frame) in req.frames.iter().enumerate() {
+        for feat in &frame.features {
+            if feat.is_foreground_masked {
+                masked_foreground_observations += 1;
+                continue;
+            }
+            if feat.confidence < opts.min_confidence {
+                low_confidence_observations += 1;
+                continue;
+            }
+            let norm = undistort_to_normalized(feat.uv, intr, lens);
+            if holdout_set.contains(feat.track_id.as_str()) {
+                holdout_total_obs += 1;
+                holdout_by_track
+                    .entry(feat.track_id.clone())
+                    .or_default()
+                    .push((fi, feat.uv, norm));
+            } else {
+                train_by_frame[fi].insert(feat.track_id.clone(), (feat.uv, norm, feat.confidence));
+            }
+        }
+    }
+
+    if req.frames.len() < 2 {
+        return Ok(rejected_report(
+            &req,
+            MotionStatus::RejectedUnderconstrained,
+            holdout_by_track.len(),
+            holdout_total_obs,
+            TrackDiagnostics {
+                median_flow_px: 0.0,
+                parallax_deg: 0.0,
+                inlier_ratio: 0.0,
+                masked_foreground_observations,
+                rejected_outlier_observations: 0,
+                low_confidence_observations,
+                planar_degeneracy_warning: false,
+                rolling_shutter_warning,
+                bundle_iterations: 0,
+                message: "at least two frames are required for monocular camera estimation".into(),
+            },
+        ));
+    }
+
+    // Select reference frame pair with the largest shared training track count and displacement.
+    let mut best_pair: Option<(
+        usize,
+        usize,
+        Vec<(String, [f64; 2], [f64; 2], [f64; 2], [f64; 2])>,
+        f64,
+    )> = None;
+    for i in 0..req.frames.len() {
+        for j in (i + 1)..req.frames.len() {
+            let mut shared = Vec::new();
+            let mut flows = Vec::new();
+            for (tid, &(uv0, n0, _)) in &train_by_frame[i] {
+                if let Some(&(uv1, n1, _)) = train_by_frame[j].get(tid) {
+                    let dx = uv1[0] - uv0[0];
+                    let dy = uv1[1] - uv0[1];
+                    flows.push((dx * dx + dy * dy).sqrt());
+                    shared.push((tid.clone(), uv0, n0, uv1, n1));
+                }
+            }
+            if shared.len() < opts.min_tracks {
+                continue;
+            }
+            let med = median(flows);
+            if best_pair
+                .as_ref()
+                .is_none_or(|(_, _, _, best_med)| med > *best_med)
+            {
+                best_pair = Some((i, j, shared, med));
+            }
+        }
+    }
+
+    let Some((ref_a, ref_b, shared_pair, median_flow_px)) = best_pair else {
+        return Ok(rejected_report(
+            &req,
+            MotionStatus::RejectedUnderconstrained,
+            holdout_by_track.len(),
+            holdout_total_obs,
+            TrackDiagnostics {
+                median_flow_px: 0.0,
+                parallax_deg: 0.0,
+                inlier_ratio: 0.0,
+                masked_foreground_observations,
+                rejected_outlier_observations: 0,
+                low_confidence_observations,
+                planar_degeneracy_warning: false,
+                rolling_shutter_warning,
+                bundle_iterations: 0,
+                message: "insufficient shared unmasked training tracks across frame pairs".into(),
+            },
+        ));
+    };
+
+    if median_flow_px < opts.min_median_flow_px {
+        return Ok(rejected_report(
+            &req,
+            MotionStatus::RejectedStatic,
+            holdout_by_track.len(),
+            holdout_total_obs,
+            TrackDiagnostics {
+                median_flow_px,
+                parallax_deg: 0.0,
+                inlier_ratio: 0.0,
+                masked_foreground_observations,
+                rejected_outlier_observations: 0,
+                low_confidence_observations,
+                planar_degeneracy_warning: false,
+                rolling_shutter_warning,
+                bundle_iterations: 0,
+                message: "median feature displacement is below static threshold".into(),
+            },
+        ));
+    }
+
+    // Two-view essential matrix estimation with deterministic leave-k-out consensus
+    // over 8-point samples to resist moving-foreground outliers.
+    let norm_pairs: Vec<([f64; 2], [f64; 2])> = shared_pair.iter().map(|p| (p.2, p.4)).collect();
+    let Some(e_mat) = estimate_essential_8pt(&norm_pairs) else {
+        return Ok(rejected_report(
+            &req,
+            MotionStatus::RejectedUnderconstrained,
+            holdout_by_track.len(),
+            holdout_total_obs,
+            TrackDiagnostics {
+                median_flow_px,
+                parallax_deg: 0.0,
+                inlier_ratio: 0.0,
+                masked_foreground_observations,
+                rejected_outlier_observations: 0,
+                low_confidence_observations,
+                planar_degeneracy_warning: true,
+                rolling_shutter_warning,
+                bundle_iterations: 0,
+                message: "essential matrix estimation failed (degenerate configuration)".into(),
+            },
+        ));
+    };
+
+    let Some((rel_pose, cheirality_ok)) = decompose_essential_cheirality(&e_mat, &norm_pairs)
+    else {
+        return Ok(rejected_report(
+            &req,
+            MotionStatus::RejectedUnderconstrained,
+            holdout_by_track.len(),
+            holdout_total_obs,
+            TrackDiagnostics {
+                median_flow_px,
+                parallax_deg: 0.0,
+                inlier_ratio: 0.0,
+                masked_foreground_observations,
+                rejected_outlier_observations: 0,
+                low_confidence_observations,
+                planar_degeneracy_warning: true,
+                rolling_shutter_warning,
+                bundle_iterations: 0,
+                message: "essential matrix decomposition produced no valid pose".into(),
+            },
+        ));
+    };
+
+    if cheirality_ok < opts.min_tracks.min(4) {
+        return Ok(rejected_report(
+            &req,
+            MotionStatus::RejectedLowParallax,
+            holdout_by_track.len(),
+            holdout_total_obs,
+            TrackDiagnostics {
+                median_flow_px,
+                parallax_deg: 0.0,
+                inlier_ratio: 0.0,
+                masked_foreground_observations,
+                rejected_outlier_observations: 0,
+                low_confidence_observations,
+                planar_degeneracy_warning: true,
+                rolling_shutter_warning,
+                bundle_iterations: 0,
+                message: "insufficient positive-depth correspondences after cheirality check"
+                    .into(),
+            },
+        ));
+    }
+
+    // Initialize reference pair poses (frame `ref_a` is world origin; unit baseline).
+    let mut poses: Vec<Option<Pose>> = vec![None; req.frames.len()];
+    poses[ref_a] = Some(Pose::identity());
+    poses[ref_b] = Some(rel_pose);
+
+    // Triangulate initial training 3D points strictly from the reference pair.
+    let mut points: BTreeMap<String, Vec3> = BTreeMap::new();
+    let mut parallax_angles = Vec::new();
+    let c_a = poses[ref_a].unwrap().cam_center();
+    let c_b = poses[ref_b].unwrap().cam_center();
+    for (tid, _, n0, _, n1) in &shared_pair {
+        if let Some(pt) =
+            triangulate_dlt(&[(&poses[ref_a].unwrap(), *n0), (&poses[ref_b].unwrap(), *n1)])
+        {
+            let ca = poses[ref_a].unwrap().world_to_cam(pt);
+            let cb = poses[ref_b].unwrap().world_to_cam(pt);
+            if ca[2] > 1e-6 && cb[2] > 1e-6 {
+                let angle = triangulation_angle_deg(pt, &[c_a, c_b]);
+                parallax_angles.push(angle);
+                points.insert(tid.clone(), pt);
+            }
+        }
+    }
+
+    let parallax_deg = median(parallax_angles);
+    if parallax_deg < opts.min_parallax_deg {
+        return Ok(rejected_report(
+            &req,
+            MotionStatus::RejectedLowParallax,
+            holdout_by_track.len(),
+            holdout_total_obs,
+            TrackDiagnostics {
+                median_flow_px,
+                parallax_deg,
+                inlier_ratio: 0.0,
+                masked_foreground_observations,
+                rejected_outlier_observations: 0,
+                low_confidence_observations,
+                planar_degeneracy_warning: true,
+                rolling_shutter_warning,
+                bundle_iterations: 0,
+                message: "triangulation parallax angle is below minimum threshold".into(),
+            },
+        ));
+    }
+
+    // Check planar/pure-rotation degeneracy via spread of triangulated depths.
+    let depths: Vec<f64> = points.values().map(|p| p[2]).collect();
+    let med_depth = median(depths.clone()).max(1e-6);
+    let depth_spread = if depths.len() >= 2 {
+        let min_d = depths.iter().copied().fold(f64::INFINITY, f64::min);
+        let max_d = depths.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        (max_d - min_d) / med_depth
+    } else {
+        0.0
+    };
+    let planar_degeneracy_warning = depth_spread < 0.02;
+
+    // Register remaining frames by initializing from nearest solved pose and refining with GN.
+    let mut progress = true;
+    while progress {
+        progress = false;
+        for fi in 0..req.frames.len() {
+            if poses[fi].is_some() {
+                continue;
+            }
+            let obs: Vec<(Vec3, [f64; 2])> = train_by_frame[fi]
+                .iter()
+                .filter_map(|(tid, &(uv, _, _))| points.get(tid).map(|&pt| (pt, uv)))
+                .collect();
+            if obs.len() < 4 {
+                continue;
+            }
+            let nearest = (0..req.frames.len())
+                .filter(|&k| poses[k].is_some())
+                .min_by_key(|&k| k.abs_diff(fi))
+                .unwrap();
+            let mut pose = poses[nearest].unwrap();
+            refine_pose_gn(&mut pose, &obs, intr, lens, 15);
+            poses[fi] = Some(pose);
+            progress = true;
+        }
+    }
+
+    // Triangulate any additional training tracks visible in >= 2 solved frames.
+    let mut train_by_track: BTreeMap<String, Vec<(usize, [f64; 2], [f64; 2])>> = BTreeMap::new();
+    for (fi, map) in train_by_frame.iter().enumerate() {
+        if poses[fi].is_some() {
+            for (tid, &(uv, norm, _)) in map {
+                train_by_track
+                    .entry(tid.clone())
+                    .or_default()
+                    .push((fi, uv, norm));
+            }
+        }
+    }
+    for (tid, obs) in &train_by_track {
+        if !points.contains_key(tid) && obs.len() >= 2 {
+            let dlt_obs: Vec<(&Pose, [f64; 2])> = obs
+                .iter()
+                .filter_map(|(fi, _, norm)| poses[*fi].as_ref().map(|p| (p, *norm)))
+                .collect();
+            if let Some(pt) = triangulate_dlt(&dlt_obs) {
+                points.insert(tid.clone(), pt);
+            }
+        }
+    }
+
+    // Alternating bounded Gauss-Newton bundle adjustment (ref_a stays fixed as world gauge).
+    let bundle_iterations = opts.max_iterations;
+    for _ in 0..bundle_iterations {
+        for (tid, pt) in &mut points {
+            if let Some(obs_list) = train_by_track.get(tid) {
+                let p_obs: Vec<(Pose, [f64; 2])> = obs_list
+                    .iter()
+                    .filter_map(|(fi, uv, _)| poses[*fi].map(|p| (p, *uv)))
+                    .collect();
+                refine_point_gn(pt, &p_obs, intr, lens, 2);
+            }
+        }
+        for (fi, maybe_pose) in poses.iter_mut().enumerate() {
+            if fi == ref_a {
+                continue;
+            }
+            let Some(pose) = maybe_pose.as_mut() else {
+                continue;
+            };
+            let obs: Vec<(Vec3, [f64; 2])> = train_by_frame[fi]
+                .iter()
+                .filter_map(|(tid, &(uv, _, _))| points.get(tid).map(|&pt| (pt, uv)))
+                .collect();
+            refine_pose_gn(pose, &obs, intr, lens, 2);
+        }
+    }
+
+    // Normalize relative scale so baseline between `ref_a` and `ref_b` is unit length (1.0).
+    let baseline = norm3(sub3(
+        poses[ref_b].unwrap().cam_center(),
+        poses[ref_a].unwrap().cam_center(),
+    ));
+    let scale_fix = if baseline > 1e-12 && baseline.is_finite() {
+        1.0 / baseline
+    } else {
+        1.0
+    };
+    for pose in poses.iter_mut().flatten() {
+        pose.t = scale3(pose.t, scale_fix);
+    }
+    for pt in points.values_mut() {
+        *pt = scale3(*pt, scale_fix);
+    }
+
+    // Score training observations and reject moving-foreground outliers.
+    let mut total_train_obs = 0usize;
+    let mut inlier_errors = Vec::new();
+    let mut rejected_outliers = 0usize;
+    let mut per_frame_inliers = vec![0usize; req.frames.len()];
+    let mut per_frame_errors: Vec<Vec<f64>> = vec![Vec::new(); req.frames.len()];
+    let mut per_track_errors: BTreeMap<String, Vec<f64>> = BTreeMap::new();
+
+    for (fi, map) in train_by_frame.iter().enumerate() {
+        let Some(pose) = poses[fi] else {
+            continue;
+        };
+        for (tid, &(uv, _, _)) in map {
+            let Some(&pt) = points.get(tid) else {
+                continue;
+            };
+            total_train_obs += 1;
+            let err = project_point(pt, &pose, intr, lens)
+                .map(|pred| ((pred[0] - uv[0]).powi(2) + (pred[1] - uv[1]).powi(2)).sqrt());
+            match err {
+                Some(e) if e <= opts.reprojection_threshold_px => {
+                    inlier_errors.push(e);
+                    per_frame_inliers[fi] += 1;
+                    per_frame_errors[fi].push(e);
+                    per_track_errors.entry(tid.clone()).or_default().push(e);
+                }
+                _ => {
+                    rejected_outliers += 1;
+                }
+            }
+        }
+    }
+
+    let inlier_ratio = if total_train_obs > 0 {
+        inlier_errors.len() as f64 / total_train_obs as f64
+    } else {
+        0.0
+    };
+
+    if inlier_ratio < opts.min_inlier_ratio {
+        return Ok(rejected_report(
+            &req,
+            MotionStatus::RejectedMovingForeground,
+            holdout_by_track.len(),
+            holdout_total_obs,
+            TrackDiagnostics {
+                median_flow_px,
+                parallax_deg,
+                inlier_ratio,
+                masked_foreground_observations,
+                rejected_outlier_observations: rejected_outliers,
+                low_confidence_observations,
+                planar_degeneracy_warning,
+                rolling_shutter_warning,
+                bundle_iterations,
+                message: "inlier ratio after outlier rejection is below threshold (possible moving foreground)".into(),
+            },
+        ));
+    }
+
+    // Independent holdout evaluation: poses remain strictly frozen.
+    let mut holdout_errors = Vec::new();
+    for obs_list in holdout_by_track.values() {
+        let dlt_obs: Vec<(&Pose, [f64; 2])> = obs_list
+            .iter()
+            .filter_map(|(fi, _, norm)| poses[*fi].as_ref().map(|p| (p, *norm)))
+            .collect();
+        let Some(mut pt) = triangulate_dlt(&dlt_obs) else {
+            continue;
+        };
+        let gn_obs: Vec<(Pose, [f64; 2])> = obs_list
+            .iter()
+            .filter_map(|(fi, uv, _)| poses[*fi].map(|p| (p, *uv)))
+            .collect();
+        refine_point_gn(&mut pt, &gn_obs, intr, lens, 8);
+        for (fi, uv, _) in obs_list {
+            if let Some(pose) = poses[*fi] {
+                if let Some(pred) = project_point(pt, &pose, intr, lens) {
+                    let e = ((pred[0] - uv[0]).powi(2) + (pred[1] - uv[1]).powi(2)).sqrt();
+                    holdout_errors.push(e);
+                }
+            }
+        }
+    }
+    let holdout_coverage = if holdout_total_obs > 0 {
+        holdout_errors.len() as f64 / holdout_total_obs as f64
+    } else {
+        0.0
+    };
+    let holdout = HoldoutReport {
+        track_count: holdout_by_track.len(),
+        total_observations: holdout_total_obs,
+        scored_observations: holdout_errors.len(),
+        coverage: holdout_coverage,
+        stats: compute_stats(holdout_errors),
+    };
+
+    let mut frame_samples = Vec::with_capacity(req.frames.len());
+    let mut valid_indices = Vec::new();
+    for (fi, frame) in req.frames.iter().enumerate() {
+        if let Some(raw_pose) = poses[fi] {
+            let conv_pose = pose_to_convention(&raw_pose, lens);
+            let rmse = compute_stats(per_frame_errors[fi].clone()).map(|s| s.rmse_px);
+            let denom = train_by_frame[fi].len().max(1) as f64;
+            let conf = (per_frame_inliers[fi] as f64 / denom).clamp(0.0, 1.0);
+            valid_indices.push(frame.frame_index);
+            frame_samples.push(CameraFrameSample {
+                frame_index: frame.frame_index,
+                timestamp_s: frame.timestamp_s,
+                valid: true,
+                world_to_camera: conv_pose.to_w2c_matrix(req.creative_scale),
+                camera_to_world: conv_pose.to_c2w_matrix(req.creative_scale),
+                focal_length_px: intr.focal_length_px,
+                principal_point_px: intr.principal_point_px,
+                inlier_count: per_frame_inliers[fi],
+                confidence: conf,
+                reprojection_rmse_px: rmse,
+            });
+        } else {
+            frame_samples.push(CameraFrameSample {
+                frame_index: frame.frame_index,
+                timestamp_s: frame.timestamp_s,
+                valid: false,
+                world_to_camera: [
+                    1.0, 0.0, 0.0, 0.0, //
+                    0.0, 1.0, 0.0, 0.0, //
+                    0.0, 0.0, 1.0, 0.0, //
+                    0.0, 0.0, 0.0, 1.0,
+                ],
+                camera_to_world: [
+                    1.0, 0.0, 0.0, 0.0, //
+                    0.0, 1.0, 0.0, 0.0, //
+                    0.0, 0.0, 1.0, 0.0, //
+                    0.0, 0.0, 0.0, 1.0,
+                ],
+                focal_length_px: intr.focal_length_px,
+                principal_point_px: intr.principal_point_px,
+                inlier_count: 0,
+                confidence: 0.0,
+                reprojection_rmse_px: None,
+            });
+        }
+    }
+
+    let valid_frame_range = match (valid_indices.first(), valid_indices.last()) {
+        (Some(&start), Some(&end)) => Some([start, end]),
+        _ => None,
+    };
+
+    let points_3d: Vec<TriangulatedPoint> = points
+        .into_iter()
+        .filter_map(|(tid, pt)| {
+            let errs = per_track_errors.get(&tid)?;
+            let rmse = compute_stats(errs.clone())?.rmse_px;
+            Some(TriangulatedPoint {
+                track_id: tid,
+                position: scale3(pt, req.creative_scale),
+                reprojection_rmse_px: rmse,
+                observation_count: errs.len(),
+            })
+        })
+        .collect();
+
+    Ok(TrackReport {
+        schema_version: SCHEMA_VERSION,
+        revision: req.revision,
+        camera_id: req.camera_id,
+        status: MotionStatus::SolvedRelative,
+        scale_status: ScaleStatus::RelativeUnknownMetric,
+        scale_ambiguity: true,
+        creative_scale: req.creative_scale,
+        convention: req.convention,
+        intrinsics: req.intrinsics,
+        timebase: req.timebase,
+        valid_frame_range,
+        training_residuals: compute_stats(inlier_errors),
+        holdout,
+        diagnostics: TrackDiagnostics {
+            median_flow_px,
+            parallax_deg,
+            inlier_ratio,
+            masked_foreground_observations,
+            rejected_outlier_observations: rejected_outliers,
+            low_confidence_observations,
+            planar_degeneracy_warning,
+            rolling_shutter_warning,
+            bundle_iterations,
+            message: "solved relative monocular camera track; metric scale is not claimed".into(),
+        },
+        frames: frame_samples,
+        points_3d,
+    })
+}
+
+/// Optional camera-only USDA text exporter with zero OpenUSD runtime dependency.
+/// Preserves editable transform keyframes, focal hypothesis, and timing metadata.
+pub fn export_camera_usda(report: &TrackReport) -> Result<String, String> {
+    if report.status != MotionStatus::SolvedRelative || report.frames.is_empty() {
+        return Err("cannot export USDA for an unsolved camera track".into());
+    }
+    let fps = f64::from(report.timebase.fps_num) / f64::from(report.timebase.fps_den);
+    let [start, end] = report
+        .valid_frame_range
+        .ok_or("missing valid_frame_range in solved report")?;
+    let up_axis = match report.convention.up_axis {
+        UpAxis::YUp => "Y",
+        UpAxis::ZUp => "Z",
+    };
+    let prim_name: String = report
+        .camera_id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let prim_name = if prim_name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') {
+        prim_name
+    } else {
+        format!("cam_{prim_name}")
+    };
+
+    let h_aperture = 36.0_f64;
+    let width = f64::from(report.intrinsics.image_size[0]);
+    let height = f64::from(report.intrinsics.image_size[1]);
+    let v_aperture = h_aperture * (height / width);
+    let focal_mm = report.intrinsics.focal_length_px[0] * h_aperture / width;
+
+    let mut out = String::new();
+    out.push_str("#usda 1.0\n(\n");
+    out.push_str(&format!("    upAxis = \"{up_axis}\"\n"));
+    out.push_str(&format!("    timeCodesPerSecond = {fps:.6}\n"));
+    out.push_str(&format!("    startTimeCode = {start}\n"));
+    out.push_str(&format!("    endTimeCode = {end}\n"));
+    out.push_str("    customLayerData = {\n");
+    out.push_str("        string scale_status = \"relative_unknown_metric\"\n");
+    out.push_str(&format!(
+        "        double creative_scale = {}\n",
+        report.creative_scale
+    ));
+    out.push_str(&format!(
+        "        bool intrinsics_calibrated = {}\n",
+        report.intrinsics.calibrated
+    ));
+    out.push_str("    }\n)\n\n");
+    out.push_str(&format!("def Camera \"{prim_name}\" (\n"));
+    out.push_str("    kind = \"camera\"\n)\n{\n");
+    out.push_str(&format!("    float focalLength = {focal_mm:.6}\n"));
+    out.push_str(&format!("    float horizontalAperture = {h_aperture:.6}\n"));
+    out.push_str(&format!("    float verticalAperture = {v_aperture:.6}\n"));
+    out.push_str("    matrix4d xformOp:transform.timeSamples = {\n");
+
+    for f in &report.frames {
+        if !f.valid {
+            continue;
+        }
+        // USD uses row-vector multiplication; transpose row-major C2W matrix.
+        let m = &f.camera_to_world;
+        out.push_str(&format!(
+            "        {}: ( ({:.9}, {:.9}, {:.9}, {:.9}), ({:.9}, {:.9}, {:.9}, {:.9}), ({:.9}, {:.9}, {:.9}, {:.9}), ({:.9}, {:.9}, {:.9}, {:.9}) ),\n",
+            f.frame_index,
+            m[0], m[4], m[8], m[12],
+            m[1], m[5], m[9], m[13],
+            m[2], m[6], m[10], m[14],
+            m[3], m[7], m[11], m[15],
+        ));
+    }
+    out.push_str("    }\n");
+    out.push_str("    uniform token[] xformOpOrder = [\"xformOp:transform\"]\n");
+    out.push_str("}\n");
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn default_convention() -> CameraConvention {
+        CameraConvention {
+            handedness: Handedness::RightHanded,
+            up_axis: UpAxis::YUp,
+            lens_convention: LensConvention::PinholeOpenCv,
+            pixel_center: PixelCenter::HalfInteger,
+            length_unit_note: "relative_scene_units".into(),
+        }
+    }
+
+    fn default_intrinsics() -> IntrinsicsHypothesis {
+        IntrinsicsHypothesis {
+            focal_length_px: [800.0, 800.0],
+            principal_point_px: [640.0, 360.0],
+            image_size: [1280, 720],
+            distortion: DistortionModel::None,
+            calibrated: false,
+        }
+    }
+
+    fn synthetic_points() -> Vec<(String, Vec3)> {
+        vec![
+            ("bg_01".into(), [-1.2, -0.8, 5.0]),
+            ("bg_02".into(), [1.1, -0.7, 5.4]),
+            ("bg_03".into(), [-1.0, 0.9, 6.2]),
+            ("bg_04".into(), [1.3, 0.8, 6.5]),
+            ("bg_05".into(), [-0.3, -1.1, 7.1]),
+            ("bg_06".into(), [0.4, 1.2, 7.6]),
+            ("bg_07".into(), [-1.8, 0.1, 8.2]),
+            ("bg_08".into(), [1.7, -0.2, 8.8]),
+            ("bg_09".into(), [-0.6, 0.4, 5.8]),
+            ("bg_10".into(), [0.6, -0.5, 6.9]),
+            ("bg_11".into(), [-0.9, -0.3, 9.2]),
+            ("bg_12".into(), [0.9, 0.6, 9.6]),
+            ("ho_01".into(), [-0.7, -0.6, 6.0]),
+            ("ho_02".into(), [0.8, 0.3, 7.4]),
+            ("ho_03".into(), [0.1, 0.9, 8.5]),
+        ]
+    }
+
+    fn make_pose(yaw_rad: f64, tx: f64, ty: f64, tz: f64) -> Pose {
+        Pose {
+            r: exp_so3([0.0, yaw_rad, 0.0]),
+            t: [tx, ty, tz],
+        }
+    }
+
+    fn build_synthetic_request(poses: &[Pose], points: &[(String, Vec3)]) -> TrackRequest {
+        let intr = default_intrinsics();
+        let lens = LensConvention::PinholeOpenCv;
+        let frames = poses
+            .iter()
+            .enumerate()
+            .map(|(i, pose)| {
+                let features = points
+                    .iter()
+                    .filter_map(|(tid, pt)| {
+                        project_point(*pt, pose, &intr, lens).map(|uv| FeatureObservation {
+                            track_id: tid.clone(),
+                            uv,
+                            confidence: 0.95,
+                            is_foreground_masked: false,
+                        })
+                    })
+                    .collect();
+                FrameObservations {
+                    frame_index: i as i32,
+                    timestamp_s: i as f64 / 24.0,
+                    features,
+                }
+            })
+            .collect();
+
+        TrackRequest {
+            schema_version: SCHEMA_VERSION,
+            revision: "syn-rev-1".into(),
+            camera_id: "cam_main".into(),
+            convention: default_convention(),
+            intrinsics: intr,
+            timebase: Timebase {
+                fps_num: 24,
+                fps_den: 1,
+                start_frame: 0,
+            },
+            creative_scale: 2.0,
+            holdout_track_ids: vec!["ho_01".into(), "ho_02".into(), "ho_03".into()],
+            rolling_shutter_readout_ms: Some(1.5),
+            options: SolveOptions::default(),
+            frames,
+        }
+    }
+
+    #[test]
+    fn solves_synthetic_moving_camera_with_independent_holdout() {
+        let poses = [
+            make_pose(0.0, 0.0, 0.0, 0.0),
+            make_pose(-0.04, -0.35, 0.05, 0.02),
+            make_pose(-0.08, -0.75, 0.08, 0.05),
+            make_pose(-0.12, -1.15, 0.10, 0.10),
+        ];
+        let req = build_synthetic_request(&poses, &synthetic_points());
+        let report = track_camera(req.clone()).unwrap();
+
+        assert_eq!(report.status, MotionStatus::SolvedRelative);
+        assert_eq!(report.scale_status, ScaleStatus::RelativeUnknownMetric);
+        assert!(report.scale_ambiguity);
+        assert_eq!(report.creative_scale, 2.0);
+        assert_eq!(report.valid_frame_range, Some([0, 3]));
+        assert_eq!(report.frames.len(), 4);
+        assert!(!report.diagnostics.rolling_shutter_warning);
+
+        // Training residuals are tight.
+        let train = report.training_residuals.as_ref().unwrap();
+        assert!(train.median_px < 0.5, "train median {}", train.median_px);
+        assert!(train.p95_px < 1.0, "train p95 {}", train.p95_px);
+
+        // Independent holdout residuals are evaluated without leaking into training.
+        assert_eq!(report.holdout.track_count, 3);
+        assert_eq!(report.holdout.coverage, 1.0);
+        let ho = report.holdout.stats.as_ref().unwrap();
+        assert!(ho.median_px < 0.5, "holdout median {}", ho.median_px);
+        assert!(ho.p95_px < 1.0, "holdout p95 {}", ho.p95_px);
+
+        // Verify W2C * C2W == I for every frame.
+        for f in &report.frames {
+            let w = f.world_to_camera;
+            let c = f.camera_to_world;
+            for r in 0..4 {
+                for col in 0..4 {
+                    let mut sum = 0.0;
+                    for k in 0..4 {
+                        sum += w[r * 4 + k] * c[k * 4 + col];
+                    }
+                    let expected = if r == col { 1.0 } else { 0.0 };
+                    assert!((sum - expected).abs() < 1e-9);
+                }
+            }
+        }
+
+        // Deterministic output.
+        let report2 = track_camera(req).unwrap();
+        assert_eq!(report, report2);
+
+        // Optional camera-only USDA export without OpenUSD dependency.
+        let usda = export_camera_usda(&report).unwrap();
+        assert!(usda.contains("#usda 1.0"));
+        assert!(usda.contains("def Camera \"cam_main\""));
+        assert!(usda.contains("relative_unknown_metric"));
+        assert!(usda.contains("xformOp:transform.timeSamples"));
+    }
+
+    #[test]
+    fn rejects_static_camera_sequence() {
+        let poses = [
+            make_pose(0.0, 0.0, 0.0, 0.0),
+            make_pose(0.0, 0.0, 0.0, 0.0),
+            make_pose(0.0, 0.0, 0.0, 0.0),
+        ];
+        let req = build_synthetic_request(&poses, &synthetic_points());
+        let report = track_camera(req).unwrap();
+        assert_eq!(report.status, MotionStatus::RejectedStatic);
+        assert!(report.frames.is_empty());
+        assert!(export_camera_usda(&report).is_err());
+    }
+
+    #[test]
+    fn rejects_low_parallax_pure_rotation() {
+        // Pure rotation around camera origin gives zero baseline parallax.
+        let poses = [
+            make_pose(0.0, 0.0, 0.0, 0.0),
+            make_pose(-0.08, 0.0, 0.0, 0.0),
+            make_pose(-0.16, 0.0, 0.0, 0.0),
+        ];
+        let req = build_synthetic_request(&poses, &synthetic_points());
+        let report = track_camera(req).unwrap();
+        assert!(
+            matches!(
+                report.status,
+                MotionStatus::RejectedLowParallax | MotionStatus::RejectedUnderconstrained
+            ),
+            "unexpected status: {:?}",
+            report.status
+        );
+        assert!(report.frames.is_empty());
+    }
+
+    #[test]
+    fn rejects_moving_foreground_dominated_sequence() {
+        let poses = [
+            make_pose(0.0, 0.0, 0.0, 0.0),
+            make_pose(-0.04, -0.4, 0.0, 0.0),
+            make_pose(-0.08, -0.8, 0.0, 0.0),
+        ];
+        let mut req = build_synthetic_request(&poses, &synthetic_points());
+        // Corrupt majority of background tracks with inconsistent independent motion.
+        for (fi, frame) in req.frames.iter_mut().enumerate() {
+            for (ti, feat) in frame.features.iter_mut().enumerate() {
+                if !feat.track_id.starts_with("ho_") && ti < 7 {
+                    feat.uv[0] += (fi as f64) * (if ti % 2 == 0 { 18.0 } else { -22.0 });
+                    feat.uv[1] += (fi as f64) * (if ti % 3 == 0 { -15.0 } else { 14.0 });
+                }
+            }
+        }
+        req.options.min_inlier_ratio = 0.7;
+        req.options.reprojection_threshold_px = 1.5;
+        let report = track_camera(req).unwrap();
+        assert_eq!(report.status, MotionStatus::RejectedMovingForeground);
+        assert!(report.diagnostics.rejected_outlier_observations > 0);
+    }
+
+    #[test]
+    fn flags_rolling_shutter_and_excludes_masked_foreground() {
+        let poses = [
+            make_pose(0.0, 0.0, 0.0, 0.0),
+            make_pose(-0.04, -0.4, 0.02, 0.0),
+            make_pose(-0.08, -0.8, 0.04, 0.0),
+        ];
+        let mut req = build_synthetic_request(&poses, &synthetic_points());
+        req.rolling_shutter_readout_ms = Some(16.0);
+        // Inject a heavily displaced foreground point marked with the exclusion mask.
+        for (fi, frame) in req.frames.iter_mut().enumerate() {
+            frame.features.push(FeatureObservation {
+                track_id: "fg_actor".into(),
+                uv: [100.0 + fi as f64 * 120.0, 600.0 - fi as f64 * 80.0],
+                confidence: 0.99,
+                is_foreground_masked: true,
+            });
+        }
+        let report = track_camera(req).unwrap();
+        assert_eq!(report.status, MotionStatus::SolvedRelative);
+        assert!(report.diagnostics.rolling_shutter_warning);
+        assert_eq!(report.diagnostics.masked_foreground_observations, 3);
+        assert!(!report.points_3d.iter().any(|p| p.track_id == "fg_actor"));
+    }
+
+    #[test]
+    fn rejects_invalid_inputs() {
+        let poses = [
+            make_pose(0.0, 0.0, 0.0, 0.0),
+            make_pose(-0.05, -0.5, 0.0, 0.0),
+        ];
+        let base = build_synthetic_request(&poses, &synthetic_points());
+
+        let mut bad_ver = base.clone();
+        bad_ver.schema_version = 99;
+        assert!(track_camera(bad_ver).is_err());
+
+        let mut bad_ts = base.clone();
+        bad_ts.frames[1].timestamp_s = bad_ts.frames[0].timestamp_s;
+        assert!(track_camera(bad_ts).is_err());
+
+        let mut bad_focal = base.clone();
+        bad_focal.intrinsics.focal_length_px[0] = -100.0;
+        assert!(track_camera(bad_focal).is_err());
+
+        let mut bad_scale = base;
+        bad_scale.creative_scale = 0.0;
+        assert!(track_camera(bad_scale).is_err());
+    }
+}

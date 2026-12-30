@@ -1,0 +1,644 @@
+{
+  "schema_version": 1,
+  "revision": "synthetic-camera-track-v1",
+  "camera_id": "cam_main",
+  "convention": {
+    "handedness": "right_handed",
+    "up_axis": "y_up",
+    "lens_convention": "pinhole_open_cv",
+    "pixel_center": "half_integer",
+    "length_unit_note": "relative_scene_units"
+  },
+  "intrinsics": {
+    "focal_length_px": [
+      800.0,
+      800.0
+    ],
+    "principal_point_px": [
+      640.0,
+      360.0
+    ],
+    "image_size": [
+      1280,
+      720
+    ],
+    "distortion": {
+      "type": "none"
+    },
+    "calibrated": false
+  },
+  "timebase": {
+    "fps_num": 24,
+    "fps_den": 1,
+    "start_frame": 0
+  },
+  "creative_scale": 1.0,
+  "holdout_track_ids": [
+    "ho_01",
+    "ho_02",
+    "ho_03"
+  ],
+  "rolling_shutter_readout_ms": 1.5,
+  "frames": [
+    {
+      "frame_index": 0,
+      "timestamp_s": 0.0,
+      "features": [
+        {
+          "track_id": "bg_01",
+          "uv": [
+            448.0,
+            232.0
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "bg_02",
+          "uv": [
+            802.962963,
+            256.296296
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "bg_03",
+          "uv": [
+            510.967742,
+            476.129032
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "bg_04",
+          "uv": [
+            800.0,
+            458.461538
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "bg_05",
+          "uv": [
+            606.197183,
+            236.056338
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "bg_06",
+          "uv": [
+            682.105263,
+            486.315789
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "bg_07",
+          "uv": [
+            464.390244,
+            369.756098
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "bg_08",
+          "uv": [
+            794.545455,
+            341.818182
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "bg_09",
+          "uv": [
+            557.241379,
+            415.172414
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "bg_10",
+          "uv": [
+            709.565217,
+            302.028986
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "bg_11",
+          "uv": [
+            561.73913,
+            333.913043
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "bg_12",
+          "uv": [
+            715.0,
+            410.0
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "ho_01",
+          "uv": [
+            546.666667,
+            280.0
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "ho_02",
+          "uv": [
+            726.486486,
+            392.432432
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "ho_03",
+          "uv": [
+            649.411765,
+            444.705882
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "fg_masked",
+          "uv": [
+            200.0,
+            500.0
+          ],
+          "confidence": 0.99,
+          "is_foreground_masked": true
+        }
+      ]
+    },
+    {
+      "frame_index": 1,
+      "timestamp_s": 0.041667,
+      "features": [
+        {
+          "track_id": "bg_01",
+          "uv": [
+            358.36037,
+            239.227377
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "bg_02",
+          "uv": [
+            718.126015,
+            264.756128
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "bg_03",
+          "uv": [
+            433.085577,
+            483.0759
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "bg_04",
+          "uv": [
+            723.94114,
+            463.551405
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "bg_05",
+          "uv": [
+            534.830559,
+            241.728853
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "bg_06",
+          "uv": [
+            613.342943,
+            491.063032
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "bg_07",
+          "uv": [
+            396.655665,
+            374.739371
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "bg_08",
+          "uv": [
+            729.786327,
+            346.487921
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "bg_09",
+          "uv": [
+            476.79733,
+            422.161489
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "bg_10",
+          "uv": [
+            636.955372,
+            308.115395
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "bg_11",
+          "uv": [
+            499.01767,
+            338.205556
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "bg_12",
+          "uv": [
+            653.712865,
+            413.895441
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "ho_01",
+          "uv": [
+            467.715883,
+            286.509987
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "ho_02",
+          "uv": [
+            656.485364,
+            397.603718
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "ho_03",
+          "uv": [
+            584.583728,
+            449.231204
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "fg_masked",
+          "uv": [
+            290.0,
+            460.0
+          ],
+          "confidence": 0.99,
+          "is_foreground_masked": true
+        }
+      ]
+    },
+    {
+      "frame_index": 2,
+      "timestamp_s": 0.083333,
+      "features": [
+        {
+          "track_id": "bg_01",
+          "uv": [
+            259.978479,
+            243.356204
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "bg_02",
+          "uv": [
+            627.674249,
+            270.155269
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "bg_03",
+          "uv": [
+            348.334372,
+            487.474371
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "bg_04",
+          "uv": [
+            643.183634,
+            466.134384
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "bg_05",
+          "uv": [
+            457.951565,
+            245.124102
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "bg_06",
+          "uv": [
+            539.851272,
+            493.722332
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "bg_07",
+          "uv": [
+            323.210668,
+            377.821942
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "bg_08",
+          "uv": [
+            661.551365,
+            349.282975
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "bg_09",
+          "uv": [
+            389.413205,
+            426.395769
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "bg_10",
+          "uv": [
+            559.341467,
+            311.834038
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "bg_11",
+          "uv": [
+            431.677585,
+            340.762194
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "bg_12",
+          "uv": [
+            588.814737,
+            416.133286
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "ho_01",
+          "uv": [
+            381.952628,
+            290.375054
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "ho_02",
+          "uv": [
+            581.905669,
+            400.586017
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "ho_03",
+          "uv": [
+            515.313565,
+            451.902219
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "fg_masked",
+          "uv": [
+            380.0,
+            420.0
+          ],
+          "confidence": 0.99,
+          "is_foreground_masked": true
+        }
+      ]
+    },
+    {
+      "frame_index": 3,
+      "timestamp_s": 0.125,
+      "features": [
+        {
+          "track_id": "bg_01",
+          "uv": [
+            162.000122,
+            246.187849
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "bg_02",
+          "uv": [
+            539.249018,
+            274.176137
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "bg_03",
+          "uv": [
+            263.837711,
+            490.384443
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "bg_04",
+          "uv": [
+            563.983982,
+            467.320415
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "bg_05",
+          "uv": [
+            381.567234,
+            247.530312
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "bg_06",
+          "uv": [
+            467.101053,
+            495.183782
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "bg_07",
+          "uv": [
+            249.377928,
+            379.936331
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "bg_08",
+          "uv": [
+            594.364619,
+            351.150664
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "bg_09",
+          "uv": [
+            302.658715,
+            429.12686
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "bg_10",
+          "uv": [
+            482.746981,
+            314.43028
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "bg_11",
+          "uv": [
+            364.317673,
+            342.467864
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "bg_12",
+          "uv": [
+            524.525955,
+            417.502518
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "ho_01",
+          "uv": [
+            296.692928,
+            293.032574
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "ho_02",
+          "uv": [
+            508.307369,
+            402.425949
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "ho_03",
+          "uv": [
+            446.496505,
+            453.558009
+          ],
+          "confidence": 0.95,
+          "is_foreground_masked": false
+        },
+        {
+          "track_id": "fg_masked",
+          "uv": [
+            470.0,
+            380.0
+          ],
+          "confidence": 0.99,
+          "is_foreground_masked": true
+        }
+      ]
+    }
+  ]
+}

@@ -205,6 +205,14 @@ const CASES: &[Case] = &[
         "schema_version",
     ),
     (
+        "render",
+        "render",
+        "track-camera",
+        "compute_render_ops__track_camera",
+        "render/track-camera.json",
+        "schema_version",
+    ),
+    (
         "media",
         "media",
         "denoise-plan",

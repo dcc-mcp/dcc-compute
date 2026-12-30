@@ -317,6 +317,13 @@ pub static OPERATIONS: &[Operation] = &[
         "render/refine-temporal.json"
     ),
     operation!(
+        "render", "render", "track-camera", "compute_render_ops__track_camera",
+        "Estimate a relative monocular camera track from 2D feature observations with explicit handedness, lens hypothesis, foreground masks, rejection diagnostics and independent holdout reprojection residuals.",
+        "render-track-camera", dcc_compute_render::camera_track::track_camera,
+        ports::Spec::new("frames", "frames", ports::Array, "relative_scene_units", "world", Some("seconds")),
+        "render/track-camera.json"
+    ),
+    operation!(
         "media", "media", "denoise-plan", "compute_media_ops__plan_render_denoise",
         "Build a read-only schema-1 job for an installed CPU Blender denoise provider. No file access, process launch or capability assumption.",
         "media-denoise-plan", dcc_compute_media::plan,
