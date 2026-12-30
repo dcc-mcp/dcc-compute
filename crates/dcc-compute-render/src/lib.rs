@@ -1,4 +1,5 @@
 //! Diagnostics over decoded scene-linear data. No image IO or display transforms.
+pub mod renderer;
 pub mod temporal;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
