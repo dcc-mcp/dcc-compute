@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 import trajectory_results
-from platform_results import compare
+from platform_results import compare, compare_archive, digest, receipt
 
 
 def sample():
@@ -44,6 +44,40 @@ class TestComparison(unittest.TestCase):
         del left["results"]["mesh.fixture"]["descriptor"]
         with self.assertRaises(ValueError):
             compare(left, right, subset=True)
+
+    def test_receipts_localize_changes_without_exporting_payloads(self):
+        first = sample()
+        other = copy.deepcopy(first)
+        other["results"]["mesh.fixture"]["success"]["report"]["position"][1] += 1e-13
+        report = receipt(first)
+        self.assertEqual(report["results"], digest(first["results"]))
+        self.assertNotIn("example", json.dumps(report))
+        self.assertNotIn("position", report)
+        remote = dict(format=1, source_revision="a", profiles={"full": report})
+        self.assertEqual(compare_archive(first, remote, "full")["failures"], 0)
+        mismatch = compare_archive(other, remote, "full")
+        self.assertFalse(mismatch["aggregate_match"])
+        self.assertEqual(mismatch["changed"], {"mesh.fixture": ["report.position"]})
+        other = sample()
+        other["results"]["mesh.fixture"]["refusal"]["error_code"] = "changed"
+        self.assertEqual(compare_archive(other, remote, "full")["changed"],
+                         {"mesh.fixture": ["refusal"]})
+
+    def test_archive_comparison_rejects_a_stale_or_inconsistent_receipt(self):
+        local = sample()
+        output = receipt(local)
+        remote = dict(format=1, source_revision="a", profiles={"mesh": output})
+        with self.assertRaises(ValueError):
+            compare_archive(local, dict(remote, source_revision="old"), "mesh")
+        with self.assertRaises(ValueError):
+            compare_archive(local, remote, "full")
+        with self.assertRaises(ValueError):
+            compare_archive(dict(local, catalogue="changed"), remote, "mesh")
+        output["results"] = "wrong"
+        self.assertGreater(compare_archive(local, remote, "mesh")["failures"], 0)
+        del output["checks"]["mesh.fixture"]
+        with self.assertRaises(ValueError):
+            compare_archive(local, remote, "mesh")
 
     def test_defaults_are_exact(self):
         left = sample()

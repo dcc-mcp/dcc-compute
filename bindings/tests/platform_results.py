@@ -104,6 +104,51 @@ def compare(a, b, absolute=0., relative=0., subset=False):
                 absolute_tolerance=absolute, relative_tolerance=relative)
 
 
+def receipt(record):
+    """Summarize the public controls without retaining input or response values."""
+    results = record["results"]
+    if record["format"] != 1 or not results:
+        raise ValueError("Unsupported or empty control record")
+    checks = {}
+    for name, row in results.items():
+        success = row["success"]
+        fields = dict(descriptor=row["descriptor"], fixture=row["fixture"],
+                      refusal=digest(row["refusal"]),
+                      envelope=digest({k: v for k, v in success.items() if k != "report"}))
+        report = success["report"]
+        if isinstance(report, dict):
+            fields.update({"report." + k: digest(v) for k, v in report.items()})
+        else:
+            fields["report"] = digest(report)
+        checks[name] = fields
+    return dict(catalogue=record["catalogue"], operations=len(results),
+                results=digest(results), checks=checks)
+
+
+def compare_archive(record, archive, profile):
+    """Locate differences even when a remote host provides only fingerprints."""
+    local = receipt(record)
+    remote = archive.get("profiles", {}).get(profile)
+    if (archive.get("format") != 1 or archive.get("source_revision") != record["source_revision"]
+            or not isinstance(remote, dict) or remote.get("catalogue") != local["catalogue"]
+            or remote.get("operations") != local["operations"]):
+        raise ValueError("Incompatible archive, profile, source revision or catalogue")
+    checks = remote.get("checks")
+    if not isinstance(checks, dict) or checks.keys() != local["checks"].keys():
+        raise ValueError("Missing or incompatible per-operation checks")
+    changed = {}
+    for name, fields in local["checks"].items():
+        other = checks[name]
+        if not isinstance(other, dict):
+            raise ValueError("Expected field fingerprints")
+        if fields != other:
+            changed[name] = sorted(k for k in fields.keys() | other.keys()
+                                   if k not in fields or k not in other or fields[k] != other[k])
+    same = local["results"] == remote.get("results")
+    return dict(operations=local["operations"], changed=changed, aggregate_match=same,
+                failures=len(changed) or int(not same))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     cmds = parser.add_subparsers(dest="command", required=True)
@@ -117,19 +162,25 @@ def main():
     check.add_argument("--relative", type=float, default=0.)
     check.add_argument("--subset", action="store_true",
                        help="Compare every operation of the first profile against the second")
+    archived = cmds.add_parser("compare-archive")
+    archived.add_argument("record", type=Path)
+    archived.add_argument("receipt", type=Path)
+    archived.add_argument("profile", choices=("full", "mesh"))
     args = parser.parse_args()
     if args.command == "record":
         data = record(args.directory)
         with args.output.open("x", encoding="utf-8") as out:
             json.dump(data, out, sort_keys=True, allow_nan=False)
         print("Checked", len(data["results"]), "operations on", data["platform"])
+        return 0
+    if args.command == "compare-archive":
+        summary = compare_archive(json.loads(args.record.read_bytes()),
+                                  json.loads(args.receipt.read_bytes()), args.profile)
     else:
         summary = compare(json.loads(args.left.read_bytes()), json.loads(args.right.read_bytes()),
                           args.absolute, args.relative, args.subset)
-        print(json.dumps(summary, sort_keys=True))
-        if summary["failures"]:
-            return 1
-    return 0
+    print(json.dumps(summary, sort_keys=True))
+    return int(bool(summary["failures"]))
 
 
 if __name__ == "__main__":

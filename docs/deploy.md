@@ -154,6 +154,24 @@ The `results` digest covers only the canonical per-operation records from
 `platform_results.py`. To compare simulations on another host, record a
 trace using the same `owner-motion.json` as described below.
 
+## Locating a difference from a verification receipt
+
+For the same source revision and profile, compare a local result file
+with the archive's `verification.json`. This requires a receipt that
+includes per-operation checks.
+
+```sh
+python bindings/tests/platform_results.py record UNPACKED_FULL local.json
+python bindings/tests/platform_results.py compare-archive local.json verification.json full
+```
+
+Use `mesh` for a mesh-only pair. A nonzero exit indicates a mismatch or
+an incompatible record. The `changed` mapping identifies operations and
+top-level fields, including the fixture, error reply and report fields.
+Only fingerprints of the public controls are retained in the receipt.
+The complete aggregate must also match. To measure the magnitude of any
+numerical difference, use the two full local records as described below.
+
 ## Comparing two platforms
 
 From the same committed checkout, run the

@@ -51,9 +51,8 @@ def exercise(build, name, features, revision, work, output, cmake):
     run(TESTS / "parity.py", library, cli, consumers["example_cpp"])
     run(bundle.ROOT / "examples" / "smoke.py", cli, "--features", *features)
     record = platform_results.record(moved)
-    summary = dict(archive=archive.name, operations=len(record["results"]),
-                   catalogue=record["catalogue"], results=platform_results.digest(record["results"]),
-                   **bundle.file_record(archive))
+    summary = platform_results.receipt(record)
+    summary.update(archive=archive.name, **bundle.file_record(archive))
     return summary, record, library
 
 
