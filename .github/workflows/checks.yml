@@ -193,7 +193,9 @@ jobs:
         run: python3 -B bindings/tests/verify_delivery.py target/downloaded --revision "$(git rev-parse HEAD)"
 
   macos:
-    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:macos')
+    # The tagged SDK ships for Windows and Linux. Keep macOS coverage on main,
+    # manual runs and opted-in PRs without queuing a duplicate tag job.
+    if: inputs.release_tag == '' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:macos'))
     runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.macos_sdk && inputs.macos_arch == 'x86_64' && 'macos-15-intel' || 'macos-15' }}
     env:
       SDK_ARCH: ${{ inputs.macos_arch }}
