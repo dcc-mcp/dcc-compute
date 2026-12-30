@@ -4,14 +4,14 @@ version = 4
 
 [[package]]
 name = "card-review"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "dcc-compute-cli"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "dcc-compute-media",
  "dcc-compute-mesh",
@@ -27,7 +27,7 @@ dependencies = [
 
 [[package]]
 name = "dcc-compute-media"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -35,7 +35,7 @@ dependencies = [
 
 [[package]]
 name = "dcc-compute-mesh"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "libm",
  "serde",
@@ -44,7 +44,7 @@ dependencies = [
 
 [[package]]
 name = "dcc-compute-mesh-c"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "dcc-compute-mesh",
  "serde_json",
@@ -52,7 +52,7 @@ dependencies = [
 
 [[package]]
 name = "dcc-compute-motion"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -60,7 +60,7 @@ dependencies = [
 
 [[package]]
 name = "dcc-compute-particles"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -68,7 +68,7 @@ dependencies = [
 
 [[package]]
 name = "dcc-compute-render"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -76,7 +76,7 @@ dependencies = [
 
 [[package]]
 name = "dcc-compute-scene"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -84,7 +84,7 @@ dependencies = [
 
 [[package]]
 name = "dcc-compute-texture"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "libm",
  "serde",
@@ -93,7 +93,7 @@ dependencies = [
 
 [[package]]
 name = "dcc-compute-volume"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",

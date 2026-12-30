@@ -2,9 +2,14 @@
 
 Host-neutral Rust kernels for geometry, animation, simulation and media.
 Run one operation on explicit data and receive a report or a new editable
-result. A host adapter owns scene reads and writes. The workspace is
-experimental, with version `0.0.0` and a versioned JSON ABI. Pin a source
-revision and discover the installed operations before use.
+result. A host adapter owns scene reads and writes. The SDK uses a
+versioned JSON ABI. Pin a release and discover its installed operations
+before use.
+
+Download the [latest SDK](https://github.com/dcc-mcp/dcc-compute/releases/latest)
+for Windows or Linux x86-64. Choose the full or mesh-only archive, or use
+the offline source kit to rebuild from Rust. See the
+[release and verification guide](docs/deploy.md#sdk-releases).
 
 ## Start here
 

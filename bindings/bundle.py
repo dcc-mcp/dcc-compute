@@ -27,6 +27,21 @@ LOD_EXAMPLES = ("examples/maya/lod_command.py", "examples/maya/lod_roundtrip.py"
                 "examples/blender/lod_operator.py")
 
 
+def stable_version(value):
+    if not re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", value):
+        raise ValueError("Expected a stable SDK version")
+    return value
+
+
+def sdk_version():
+    """Use the tag version for distribution builds, including offline rebuilds."""
+    value = os.environ.get("DCC_COMPUTE_SDK_VERSION")
+    kit = ROOT / "source-kit.json"
+    if value is None and kit.is_file():
+        value = json.loads(kit.read_bytes()).get("sdk_version")
+    return stable_version(value) if value is not None else None
+
+
 def write_json(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes((json.dumps(value, sort_keys=True, ensure_ascii=False,
@@ -162,6 +177,8 @@ def assemble(artifacts, target, clients, features, revision, lod_worker=None):
                         library=library, files=records)
         if lod_worker is not None:
             manifest["lod_worker"] = LOD_BINARY
+        if version := sdk_version():
+            manifest["sdk_version"] = version
         write_json(root / "bundle.json", manifest)
         verify(root)
         if target.exists() or target.is_symlink():

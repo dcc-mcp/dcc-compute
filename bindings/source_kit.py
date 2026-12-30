@@ -10,12 +10,13 @@ import tempfile
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 if __package__:
-    from .bundle import ROOT, file_record, relative_name, write_json
+    from .bundle import ROOT, file_record, relative_name, sdk_version, write_json
 else:
-    from bundle import ROOT, file_record, relative_name, write_json
+    from bundle import ROOT, file_record, relative_name, sdk_version, write_json
 
 SOURCE = ("Cargo.toml", "Cargo.lock", "LICENSE", "README.md", "bindings",
-          "crates", "docs", "examples", ".gitattributes", ".github/workflows/checks.yml")
+          "crates", "docs", "examples", ".gitattributes", ".github/workflows/checks.yml",
+          ".github/workflows/release.yml")
 CONFIG = """[source.crates-io]
 replace-with = "vendored-sources"
 
@@ -49,11 +50,14 @@ def checkout(dest, parent):
     return revision
 
 
-def dependencies(root, parent):
+def dependencies(root, parent, version):
     subprocess.run(["cargo", "vendor", "--offline", "--locked", "--versioned-dirs", "vendor"],
                    cwd=str(root), stdout=subprocess.DEVNULL, check=True)
     (root / ".cargo").mkdir()
-    (root / ".cargo" / "config.toml").write_bytes(CONFIG.encode())
+    config = CONFIG
+    if version:
+        config += f'\n[env]\nDCC_COMPUTE_SDK_VERSION = "{version}"\n'
+    (root / ".cargo" / "config.toml").write_bytes(config.encode())
     # Test the final layout with no access to the build machine's Cargo cache.
     empty = parent / "empty-cargo-home"
     empty.mkdir()
@@ -102,10 +106,13 @@ def build(output):
         root = work / "dcc-compute"
         root.mkdir()
         revision = checkout(root, work)
-        vendors = dependencies(root, work)
+        version = sdk_version()
+        vendors = dependencies(root, work, version)
         files = {p.relative_to(root).as_posix(): file_record(p)
                  for p in sorted(root.rglob("*")) if p.is_file()}
         meta = dict(format=1, source_revision=revision, dependencies=vendors, files=files)
+        if version:
+            meta["sdk_version"] = version
         write_json(root / "source-kit.json", meta)
         temp = work / "workspace.zip"
         write_archive(root, temp)
