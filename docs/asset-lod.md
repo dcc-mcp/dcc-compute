@@ -53,7 +53,7 @@ charts to a local tangent basis and packs their bounds with explicit texel
 padding. It rejects degenerate or folded projections and insufficient space.
 Check `overlap_free` before using the result. The overlap test includes
 triangles within a chart and ignores shared borders and intersection areas
-at or below 1e-14 in normalized UV coordinates.
+at or below 1e-12 times the smaller triangle's UV area.
 
 This is useful for adapters that need a reproducible fallback atlas. It does
 not replace artist-directed seams or a global production unwrap. The split
@@ -290,12 +290,17 @@ root names (`roots`), component-ID to transform map (`components`), joint-ID
 to node map (`joints`) and material-ID to shader map (`materials`). Supply
 `target_faces`, `end_frame`, `max_mm`, `max_uv` and `max_weight`. Optional
 `keys` maps a host joint name to pairs of frame number and XYZ rotation
-in degrees. Set `key_space` to `frame_zero_delta` to add these offsets to\nthe imported local Euler channels at frame zero. This preserves nonzero\nrest rotations. The default `absolute` mode writes full channel values.\nTimes must increase and stay within the delivery range. The comparison uses the same motion schedule before and after
+in degrees. Set `key_space` to `frame_zero_delta` to add these offsets to
+the imported local Euler channels at frame zero. This preserves nonzero
+rest rotations. The default `absolute` mode writes full channel values.
+Times must increase and stay within the delivery range.
+The comparison uses the same motion schedule before and after
 export. Omit the report to round-trip an existing FBX as a control.
 
 The template must use world-space metre input in the compute report, Maya
-centimetres, an aligned bind pose, named components, a single skin per
-mesh, and unambiguous shader assignments. The adapter rebuilds declared
+centimetres, an aligned bind pose, named components, a single skin and at
+most one blend shape deformer per mesh, and unambiguous shader assignments.
+The adapter rebuilds declared
 UV sets, normals, skin rows and positional morphs. It checks indexed
 topology, material assignments, primary UVs, UV set counts, normalized
 weights, individual shape samples and every integer frame after loading

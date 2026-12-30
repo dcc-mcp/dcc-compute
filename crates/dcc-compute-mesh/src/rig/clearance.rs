@@ -102,7 +102,19 @@ pub fn fit(poses: &[Pose<'_>], gap_m: f64, limit_m: f64, quantum_m: f64) -> Resu
         }
     }
     if quantum_m > 0. {
-        peak = (peak / quantum_m).ceil() * quantum_m;
+        // Division can overshoot an integer even when the corresponding
+        // representable multiple exactly meets the required displacement.
+        let units = (peak / quantum_m).floor();
+        let lower = units * quantum_m;
+        let rounded = if lower >= peak {
+            lower
+        } else {
+            (units + 1.) * quantum_m
+        };
+        if rounded < peak {
+            return Err("unrepresentable clearance increment".into());
+        }
+        peak = rounded;
     }
     if !peak.is_finite() || peak > limit_m {
         return Err("clearance exceeds displacement limit".into());
@@ -138,6 +150,28 @@ mod tests {
         assert!((result.peak_m - 0.045).abs() < 1e-12);
         assert!(result.offsets_m[0] * 0.5 >= 0.011);
         assert!(fit(&data, 0.001, 0.04, 0.).is_err());
+    }
+    #[test]
+    fn quantization_respects_an_exact_limit_without_rounding_down() {
+        let fixed = [tri(0., 0.)];
+        let check = |depth: f64| {
+            let movable = [Patch {
+                points_m: tri(0., -depth),
+                response: [1.; 3],
+            }];
+            fit(
+                &[Pose {
+                    fixed: &fixed,
+                    movable: &movable,
+                    gain: 1.,
+                }],
+                0.,
+                0.07,
+                0.01,
+            )
+        };
+        assert_eq!(check(0.07).unwrap().peak_m, 0.07);
+        assert!(check(0.07_f64.next_up()).is_err());
     }
     #[test]
     fn a_pinned_contact_is_a_failure_but_a_separate_patch_stays_fixed() {

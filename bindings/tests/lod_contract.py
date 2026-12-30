@@ -142,6 +142,14 @@ class InstalledLod(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.target.read_bytes(), previous)
 
+    def test_timeout_is_reported_as_a_host_error(self):
+        # The standard interpreter stands in for an unresponsive program.
+        script = self.source.with_suffix(".py")
+        script.write_text("import time\ntime.sleep(30)\n", encoding="ascii")
+        with self.assertRaisesRegex(RuntimeError, "timed out"):
+            dcc_lod_job.execute(sys.executable, script, self.target, timeout=0.1)
+        self.assertFalse(self.target.exists())
+
     def test_large_file_bypasses_only_the_transport_size_limit(self):
         self.write()
         with self.source.open("ab") as stream:

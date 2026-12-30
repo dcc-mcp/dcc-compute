@@ -32,7 +32,7 @@ pub struct Atlas {
 
 fn unit(v: V) -> Option<V> {
     let n = len(v);
-    (n > 1e-12).then(|| v.map(|x| x / n))
+    (n > 0. && n.is_finite()).then(|| v.map(|x| x / n))
 }
 fn bounds(uv: &[[f64; 2]]) -> [f64; 4] {
     let mut out = [
@@ -88,12 +88,17 @@ fn check_geometry(points: &[V], faces: &[[usize; 3]]) -> Result<(), String> {
 fn disjoint(uvs: &[[[f64; 2]; 3]]) -> Result<bool, String> {
     let tris: Vec<_> = uvs.iter().map(|uv| uv.map(|[u, v]| [u, v, 0.])).collect();
     let index = crate::correspondence::EditableIndex::new(&tris);
+    let areas: Vec<_> = uvs
+        .iter()
+        .map(|&[a, b, c]| crate::orient(a, b, c).abs() * 0.5)
+        .collect();
     let mut work = 64_000_000;
     for (i, &tri) in tris.iter().enumerate() {
         if index.overlap(tri, 0., &mut work, |j| {
             i < j
                 && crate::near(tri, tris[j], 0.)
-                && crate::clip_coplanar(tri, tris[j], [0., 0., 1.]).2 > 1e-14
+                && crate::clip_coplanar(tri, tris[j], [0., 0., 1.]).2
+                    > 1e-12 * areas[i].min(areas[j])
         })? {
             return Ok(false);
         }
@@ -192,8 +197,10 @@ pub fn validate(points: &[V], faces: &[[usize; 3]], uvs: &[[[f64; 2]; 3]]) -> Re
     let mut max_stretch: f64 = 0.0;
     for (face, uv) in faces.iter().zip(uvs) {
         let p = face.map(|i| points[i]);
-        let uv_area = crate::orient(uv[0], uv[1], uv[2]);
-        if !uv_area.is_finite() || uv_area.abs() <= 1e-12 {
+        let [a, b, c] = uv.map(|[u, v]| [u, v, 0.]);
+        if uv.iter().flatten().any(|x| !x.is_finite())
+            || crate::topology::is_degenerate_triangle(a, b, c)
+        {
             return Err("degenerate or collapsed UV face".into());
         }
         for (a, b) in [(0, 1), (1, 2), (2, 0)] {
@@ -235,6 +242,23 @@ mod tests {
             serde_json::to_string(&a).unwrap(),
             serde_json::to_string(&b).unwrap()
         );
+    }
+    #[test]
+    fn small_charts_keep_their_shape_across_resolutions() {
+        let points = [[0., 0., 0.], [0.001, 0., 0.], [0., 0.001, 0.]];
+        for side in [64, 2048, 16384] {
+            let options = Options {
+                resolution: [side; 2],
+                padding_texels: 2,
+            };
+            let atlas = planar_atlas(&points, &[[0, 1, 2]], &[0], options).unwrap();
+            assert!(atlas.overlap_free);
+            assert!(atlas.max_stretch.is_finite());
+            let overlaid = planar_atlas(&points, &[[0, 1, 2]; 2], &[0, 0], options).unwrap();
+            assert!(!overlaid.overlap_free);
+        }
+        let sliver = [[[0., 0.], [1., 0.], [0.5, 1e-14]]];
+        assert!(validate(&points, &[[0, 1, 2]], &sliver).is_err());
     }
     #[test]
     fn collapsed_uv_is_rejected() {

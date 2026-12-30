@@ -5,6 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 import trajectory_results
+import verify_delivery
 from platform_results import compare, compare_archive, digest, receipt
 
 
@@ -17,6 +18,55 @@ def sample():
 
 
 class TestComparison(unittest.TestCase):
+    def test_delivery_compares_outcomes_independently_of_native_archive_bytes(self):
+        left = {"full": receipt(sample()), "mesh": receipt(sample())}
+        right = copy.deepcopy(left)
+        right["mesh"].update(archive="other.tar.gz", bytes=20)
+        verify_delivery.compare_profiles(left, right)
+        for field in ("catalogue", "results", "checks"):
+            changed = copy.deepcopy(right)
+            changed["mesh"][field] = {} if field == "checks" else "different"
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "mesh"):
+                verify_delivery.compare_profiles(left, changed)
+
+    def test_delivery_binds_control_checks_to_packaged_examples(self):
+        op = dict(domain="mesh", command="fixture", example="panel.json")
+        catalogue = dict(operations=[op])
+        inputs = {"capabilities.json": catalogue, "examples/panel.json": {"size": 1}}
+        record = sample()
+        record["catalogue"] = digest(catalogue)
+        record["results"]["mesh.fixture"].update(descriptor=digest(op), fixture=digest(inputs["examples/panel.json"]))
+        item = receipt(record)
+
+        def read(path):
+            return json.dumps(inputs[path]).encode()
+
+        verify_delivery.check_catalogue(item, read)
+        inputs["examples/panel.json"]["size"] += 1
+        with self.assertRaisesRegex(ValueError, "mesh.fixture"):
+            verify_delivery.check_catalogue(item, read)
+        with self.assertRaisesRegex(ValueError, "catalogue"):
+            verify_delivery.check_catalogue(dict(item, checks={}), read)
+
+    def test_delivery_rejects_changed_missing_and_extra_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            archive = directory / "sdk.zip"
+            archive.write_bytes(b"test")
+            sha = verify_delivery.file_record(archive)["sha256"]
+            (directory / "SHA256SUMS").write_bytes((sha + "  sdk.zip\n").encode())
+            verify_delivery.check_files(directory, {"sdk.zip"})
+            archive.write_bytes(b"edit")
+            with self.assertRaisesRegex(ValueError, "checksums"):
+                verify_delivery.check_files(directory, {"sdk.zip"})
+            archive.unlink()
+            with self.assertRaisesRegex(ValueError, "Incomplete"):
+                verify_delivery.check_files(directory, {"sdk.zip"})
+            archive.write_bytes(b"test")
+            (directory / "extra").touch()
+            with self.assertRaisesRegex(ValueError, "unexpected"):
+                verify_delivery.check_files(directory, {"sdk.zip"})
+
     def test_generated_motion_is_identical_for_independent_archive_builds(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "motion.json"

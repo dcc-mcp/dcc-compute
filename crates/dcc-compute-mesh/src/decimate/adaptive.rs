@@ -34,6 +34,15 @@ pub(super) struct Sequence {
     source: Vec<Vec<V>>,
 }
 
+fn transform_key(pose: &Pose) -> Vec<u64> {
+    pose.joint_world
+        .iter()
+        .flatten()
+        .flatten()
+        .map(|v| v.to_bits())
+        .collect()
+}
+
 fn deform(o: &Object, unit: Unit, s: &Skin, poses: &[Pose]) -> Result<Vec<Vec<V>>, String> {
     let rows: Vec<_> = o
         .vertices
@@ -120,6 +129,10 @@ impl Sequence {
         let mut seen = BTreeSet::new();
         let mut groups = BTreeMap::<String, Vec<usize>>::new();
         let mut selected = BTreeSet::new();
+        // Equal objective transforms share a solver slot. Every validation
+        // frame retains a distinct slot, including copies of an objective.
+        let mut transforms = BTreeMap::new();
+        let mut slots: Vec<_> = (0..n).collect();
         for (i, p) in poses.iter().enumerate() {
             if !id(&p.id)
                 || !seen.insert(&p.id)
@@ -132,6 +145,7 @@ impl Sequence {
                 return Err("invalid motion frame identity, transform or time".into());
             }
             if p.objective {
+                slots[i] = *transforms.entry(transform_key(p)).or_insert(i);
                 groups.entry(p.clip.clone()).or_default().push(i);
             } else {
                 selected.insert(i);
@@ -148,34 +162,24 @@ impl Sequence {
             selected.insert(indices[0]);
             selected.insert(*indices.last().unwrap());
         }
-        if selected.len() > settings.max_poses {
+        let mut active = BTreeSet::new();
+        selected.retain(|&i| active.insert(slots[i]));
+        if active.len() > settings.max_poses {
             return Err("pose budget cannot retain clip endpoints and validation poses".into());
         }
         let source = deform(o, unit, skin, &poses)?;
         let residual = loop {
-            let (value, index) = peak(&source, &poses, &groups, &selected);
-            if value <= settings.tolerance_m || selected.len() == settings.max_poses {
+            // Retain every time occurrence as an interpolation anchor,
+            // even across clips that reuse the same solver transform.
+            let anchors = (0..n).filter(|&i| active.contains(&slots[i])).collect();
+            let (value, index) = peak(&source, &poses, &groups, &anchors);
+            if value <= settings.tolerance_m || active.len() == settings.max_poses {
                 break value;
             }
+            active.insert(slots[index]);
             selected.insert(index);
         };
-        let mut seen_transforms = BTreeSet::new();
-        let selected: Vec<_> = selected
-            .into_iter()
-            .filter(|&i| {
-                let p = &poses[i];
-                !p.objective
-                    || seen_transforms.insert(
-                        p.joint_world
-                            .iter()
-                            .flatten()
-                            .flatten()
-                            .map(|v| v.to_bits())
-                            .collect::<Vec<_>>(),
-                    )
-            })
-            .collect();
-        skin.poses = selected.iter().map(|&i| poses[i].clone()).collect();
+        skin.poses = selected.into_iter().map(|i| poses[i].clone()).collect();
         Ok(Self {
             residual,
             poses,
@@ -209,13 +213,7 @@ impl Sequence {
         let mut cache = BTreeMap::new();
         for (i, points) in output.iter().enumerate() {
             let pose = &self.poses[i];
-            let key: Vec<_> = pose
-                .joint_world
-                .iter()
-                .flatten()
-                .flatten()
-                .map(|x| x.to_bits())
-                .collect();
+            let key = transform_key(pose);
             let (max_m, orientation_ok, layers) = if let Some(&r) = cache.get(&key) {
                 r
             } else {
@@ -273,20 +271,12 @@ impl Sequence {
         selected: &[Pose],
     ) -> Result<Vec<Orientation>, String> {
         let o = &r.object;
-        let key = |p: &Pose| {
-            p.joint_world
-                .iter()
-                .flatten()
-                .flatten()
-                .map(|f| f.to_bits())
-                .collect::<Vec<_>>()
-        };
-        let mut seen: BTreeSet<_> = selected.iter().map(key).collect();
+        let mut seen: BTreeSet<_> = selected.iter().map(transform_key).collect();
         let frames: Vec<_> = self
             .poses
             .iter()
             .zip(&self.source)
-            .filter(|(p, _)| seen.insert(key(p)))
+            .filter(|(p, _)| seen.insert(transform_key(p)))
             .collect();
         let eps = r
             .layer_crossing_tolerance_m

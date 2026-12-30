@@ -11,9 +11,12 @@ def execute(worker, request, report, timeout=300):
     target = Path(report).expanduser().resolve()
     if target.exists() or not target.parent.is_dir():
         raise ValueError("Choose a new report in an existing directory")
-    run = subprocess.run([str(program), str(source), str(target)],
-                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                         timeout=timeout, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    try:
+        run = subprocess.run([str(program), str(source), str(target)],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             timeout=timeout, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError("LOD worker timed out after {} seconds".format(timeout)) from exc
     if run.returncode:
         raise RuntimeError(run.stderr.decode("utf-8", "replace")[:512] or "worker failed")
     result = json.loads(target.read_bytes())

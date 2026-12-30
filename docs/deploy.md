@@ -126,8 +126,11 @@ this is the test merge commit. These development artifacts expire after
 one day. The workflow creates no release tag.
 
 The `sdk-delivery` job downloads all three artifacts. It checks archive
-completeness, sizes, SHA-256 hashes, platform, ABI, features and the source
-revision. It reads the packaged files without launching the downloaded
+completeness, sizes, SHA-256 hashes, platform, ABI, features, executable
+permissions and the source revision. It matches each operation and example
+to its recorded checks, then compares the synthetic result fingerprints
+and simulation traces across Linux and Windows. The comparison is exact
+for these controls. It reads the packaged files without launching the downloaded
 executables. To repeat this verification, unpack each Actions artifact
 under its original artifact name, then run
 `python -B bindings/tests/verify_delivery.py DIRECTORY --revision COMMIT`.
@@ -139,7 +142,7 @@ The checks use their own fixtures, Python and Node.js modules, executables,
 headers and libraries. The panel test compares a reviewed file job with
 the CLI, Python, Node.js, C++ and stdio MCP. It covers skinning, two UV
 sets, a morph, adaptive sampling, an unreachable budget, invalid inputs,
-overwrite protection and a request larger than the CLI input limit.
+overwrite protection, worker timeouts and a request larger than the CLI input limit.
 The source kit is compiled and tested offline with an empty Cargo home.
 
 ### Optional host checks

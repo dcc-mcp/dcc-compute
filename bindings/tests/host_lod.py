@@ -8,8 +8,10 @@ import tempfile
 
 def maya(root, worker, source, report):
     import maya.standalone
+    sys.path.insert(0, str(root / "examples/maya"))
+    import lod_roundtrip
 
-    maya.standalone.initialize(name="python")
+    lod_roundtrip.start()
     try:
         from maya import cmds
 
@@ -21,6 +23,21 @@ def maya(root, worker, source, report):
                 raise RuntimeError("Command changed the scene")
         finally:
             cmds.unloadPlugin(plugin)
+        # Two distinct deformers can both have a weight at index zero.
+        # An ambiguous export must fail before it can overwrite any sample.
+        panel = cmds.polyPlane(subdivisionsX=1, subdivisionsY=1, constructionHistory=False)[0]
+        targets = [cmds.duplicate(panel)[0] for _ in range(2)]
+        cmds.select(clear=True)
+        cmds.skinCluster(cmds.joint(), panel, toSelectedBones=True)
+        for target in targets:
+            cmds.blendShape(target, panel, after=True)
+        try:
+            lod_roundtrip.sample({"components": {"panel": panel}, "end_frame": 0})
+        except ValueError as error:
+            if "multiple blend shape deformers" not in str(error):
+                raise
+        else:
+            raise AssertionError("Multiple blend shape deformers were accepted")
     finally:
         maya.standalone.uninitialize()
 

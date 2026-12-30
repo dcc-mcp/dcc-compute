@@ -22,7 +22,8 @@ fn adaptive_sampling_resolves_a_short_interior_peak_and_audits_all_times() {
     for i in 0..9 {
         p["id"] = json!(format!("p{i}"));
         p["time_s"] = json!(i as f64 / 8.);
-        p["joint_world"][1][2][3] = json!(if i == 3 { 0.04 } else { 0. });
+        // Keep the ramp's poses distinct so four solver slots cannot fit the peak.
+        p["joint_world"][1][2][3] = json!(0.0005 * i as f64 + if i == 3 { 0.04 } else { 0. });
         poses.push(p.clone());
     }
     skin["poses"] = json!(poses);
@@ -40,6 +41,41 @@ fn adaptive_sampling_resolves_a_short_interior_peak_and_audits_all_times() {
     q["review"]["sampling"]["max_poses"] = json!(6);
     assert_eq!(run(q.clone()).unwrap()["review"]["accepted"], true);
     q["attributes"]["skin"]["poses"][2]["time_s"] = json!(0.125);
+    assert!(run(q).is_err());
+}
+
+#[test]
+fn shared_endpoints_leave_room_for_a_distinct_middle_pose() {
+    let mut q = input();
+    let skin = &mut q["attributes"]["skin"];
+    let mut frames = Vec::new();
+    for k in 0..7 {
+        let clip = format!("repeat{k}");
+        skin["clips"][&clip] = skin["clips"]["fold"].clone();
+        for i in 0..3 {
+            let mut frame = skin["poses"][0].clone();
+            frame["id"] = json!(format!("{clip}-{i}"));
+            frame["clip"] = json!(clip);
+            frame["time_s"] = json!(i);
+            if i == 1 {
+                for joint in frame["joint_world"].as_array_mut().unwrap() {
+                    joint[2][3] = json!(joint[2][3].as_f64().unwrap() + 0.04);
+                }
+            }
+            frames.push(frame);
+        }
+    }
+    skin["poses"] = json!(frames);
+    q["review"] = json!({"sampling":{"max_poses":2,"tolerance_m":0.001}});
+    let out = run(q.clone()).unwrap();
+    assert_eq!(out["review"]["selected"], json!(["repeat0-0", "repeat0-1"]));
+    assert_eq!(out["review"]["frames"].as_array().unwrap().len(), 21);
+    assert_eq!(out["review"]["residual_m"], 0.);
+    assert_eq!(out["review"]["accepted"], true);
+    q["review"]["sampling"]["max_poses"] = json!(1);
+    assert_eq!(run(q.clone()).unwrap()["review"]["accepted"], false);
+    // A validation frame keeps its own identity even at a repeated transform.
+    q["attributes"]["skin"]["poses"][2]["objective"] = json!(false);
     assert!(run(q).is_err());
 }
 

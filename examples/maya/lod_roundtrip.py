@@ -399,6 +399,8 @@ def sample(spec):
         history = cmds.listHistory(node)
         clusters = cmds.ls(history, type="skinCluster")
         require(len(clusters) == 1, "expected a single skin cluster on " + name)
+        channels = cmds.ls(history, type="blendShape")
+        require(len(channels) <= 1, "multiple blend shape deformers on " + name)
         uv_sets = fn.getUVSetNames()
         shading, slots = fn.getConnectedShaders(0)
         def material(o):
@@ -432,7 +434,6 @@ def sample(spec):
                     require(len(diag) == 2, "inconsistent quad tessellation")
                     diagonals.append((offset, tuple(sorted(face)), diag))
                 offset += 3 * (len(face)-2)
-        channels = cmds.ls(history, type="blendShape")
         data[name] = dict(diagonals=diagonals, changed=set(), faces=faces,
                           triangles_set=triangle_set(fn), quads=list(counts).count(4), weights=weights(fn, clusters[0]),
                           triangles=sum(fn.getTriangles()[0]), samples={},
