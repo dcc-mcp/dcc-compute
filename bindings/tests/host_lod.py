@@ -1,13 +1,16 @@
 """Optional batch checks for the host examples shipped in a trusted SDK."""
+import argparse
 import importlib.util
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 
 
 def maya(root, worker, source, report):
     import maya.standalone
+    from fbx_contract import export_panel
     sys.path.insert(0, str(root / "examples/maya"))
     import lod_roundtrip
 
@@ -23,6 +26,7 @@ def maya(root, worker, source, report):
                 raise RuntimeError("Command changed the scene")
         finally:
             cmds.unloadPlugin(plugin)
+        export_panel(lod_roundtrip, Path(report))
         # Two distinct deformers can both have a weight at index zero.
         # An ambiguous export must fail before it can overwrite any sample.
         panel = cmds.polyPlane(subdivisionsX=1, subdivisionsY=1, constructionHistory=False)[0]
@@ -62,8 +66,15 @@ def blender(root, worker, source, report):
 
 
 def main():
-    host, directory = sys.argv[sys.argv.index("--") + 1:]
-    root = Path(directory).resolve(strict=True)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("host", choices=["maya", "blender"])
+    parser.add_argument("directory", type=Path)
+    parser.add_argument("--blender", help="Read Maya exports back with this Blender executable")
+    args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:])
+    host = args.host
+    if args.blender and host != "maya":
+        parser.error("--blender requires the Maya test")
+    root = args.directory.resolve(strict=True)
     sys.path.insert(0, str(root / "python"))
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from lod_contract import job
@@ -84,6 +95,11 @@ def main():
         if json.loads(report.read_bytes()) != expected["report"]:
             raise RuntimeError("Host report disagrees with the installed library")
         print(host, "reviewed job matches the SDK", manifest["source_revision"], flush=True)
+        if args.blender:
+            script = Path(__file__).resolve().with_name("fbx_contract.py")
+            subprocess.run([args.blender, "-b", "--factory-startup", "--disable-autoexec",
+                            "--python-exit-code", "1", "--python", str(script), "--", str(report)],
+                           check=True, timeout=180)
 
 
 if __name__ == "__main__":

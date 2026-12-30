@@ -287,7 +287,8 @@ mayapy examples/maya/lod_roundtrip.py manifest.json
 The manifest names the source FBX (`input`), new FBX (`output`), optional
 accepted report (`report`), optional texture folder (`textures`), skeleton
 root names (`roots`), component-ID to transform map (`components`), joint-ID
-to node map (`joints`) and material-ID to shader map (`materials`). Supply
+to node map (`joints`) and material-ID to shader map (`materials`). A face
+with a missing or null component ID belongs to the object's ID. Supply
 `target_faces`, `end_frame`, `max_mm`, `max_uv` and `max_weight`. Optional
 `keys` maps a host joint name to pairs of frame number and XYZ rotation
 in degrees. Set `key_space` to `frame_zero_delta` to add these offsets to

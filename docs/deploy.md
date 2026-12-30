@@ -156,11 +156,28 @@ can omit them.
 When the hosts are installed, run both examples in fresh batch processes
 with the root of an unpacked trusted SDK. Each test compares the returned
 mesh report against the installed library and checks the scene inventory.
+The Maya test also creates a synthetic skinned panel in a temporary scene,
+exports both triangles and editable quads, then reloads both FBX files.
+It requires the Maya FBX plugin. Only use a new batch process.
 
 ```sh
 mayapy -B bindings/tests/host_lod.py -- maya SDK_DIRECTORY
 blender -b --factory-startup --disable-autoexec --python-exit-code 1 --python bindings/tests/host_lod.py -- blender SDK_DIRECTORY
 ```
+
+With both hosts installed, pass the Blender executable to the Maya test
+to check the same two FBX files in a second host before temporary cleanup.
+
+```sh
+mayapy -B bindings/tests/host_lod.py -- maya SDK_DIRECTORY --blender BLENDER_EXECUTABLE
+```
+
+For this panel the test checks polygon boundaries and winding, two UV sets,
+skin weights, one morph and all 25 frames. The position limit is 0.001 mm
+and the absolute UV and weight limits are 1e-6. Runtime triangles must
+match exactly. Editable quads may use different internal diagonals in
+each host. The test reports the number of source triangles changed by
+that tessellation. Use the triangle export when exact diagonals matter.
 
 ### Optional macOS build
 

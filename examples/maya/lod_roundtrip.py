@@ -98,14 +98,22 @@ def add_morphs(name, ids, fields, component):
         cmds.delete(targets)
 
 
-def component_pairs(report, component, allowed):
+def component_slots(obj):
+    """Group global face slots by the same effective ID as the mesh kernel."""
+    groups = {}
+    for index, face in enumerate(obj["faces"]):
+        component = face.get("component_id")
+        groups.setdefault(obj["id"] if component is None else component, []).append(index)
+    return groups
+
+
+def component_pairs(report, face_slots, allowed):
     """Map the SDK's global triangle slots to this Maya mesh."""
     if not allowed:
         return []
     require("quad_candidates" in report, "request quad materials in the compute job")
     faces = report["object"]["faces"]
-    local = {i: j for j, i in enumerate(i for i, f in enumerate(faces)
-                                       if f["component_id"] == component)}
+    local = {slot: j for j, slot in enumerate(face_slots)}
     pairs = []
     for entry in report["quad_candidates"]:
         a, b = entry["faces"]
@@ -205,10 +213,10 @@ def construct(report, spec, rejected=None):
     skin, surface = fields["skin"], fields["surface"]
     bones = [spec["joints"][j["id"]] for j in skin["joints"]]
     require(len(set(bones)) == len(bones), "duplicate host joint")
-    require({f["component_id"] for f in obj["faces"]} == set(spec["components"]),
-            "incomplete component map")
+    groups = component_slots(obj)
+    require(groups.keys() == spec["components"].keys(), "incomplete component map")
     for component, name in spec["components"].items():
-        faces = [f for f in obj["faces"] if f["component_id"] == component]
+        faces = [obj["faces"][i] for i in groups[component]]
         used = sorted({v for f in faces for v in f["vertices"]})
         compact = {v: k for k, v in enumerate(used)}
         vertices = [obj["vertices"][v] for v in used]
@@ -216,7 +224,7 @@ def construct(report, spec, rejected=None):
         points = [om.MPoint(*(100 * x for x in v["position"])) for v in vertices]
         indices = [compact[v] for f in faces for v in f["vertices"]]
         records = surface["faces"]
-        options = component_pairs(report, component, set(spec.get("quad_materials", [])))
+        options = component_pairs(report, groups[component], set(spec.get("quad_materials", [])))
         rows = packing(indices, points, options)
         if rejected:
             rows = split_unstable(rows, indices, rejected[name])
@@ -499,40 +507,47 @@ def compare(before, after, spec):
     return result
 
 
-def main(manifest):
-    spec = json.loads(Path(manifest).read_bytes())
+def roundtrip(spec):
+    """Exercise the same export path in an already initialized batch session."""
+    require(cmds.about(batch=True), "requires isolated batch Maya")
     output = Path(spec["output"])
     receipt = output.with_suffix(".audit.json")
     require(not output.exists() and not receipt.exists(), "provide a new output path")
-    start()
-    try:
+    load(spec["input"])
+    if spec.get("report"):
+        report = json.loads(Path(spec["report"]).read_bytes())
+        require(construct(report, spec) == spec["target_faces"], "wrong LOD target")
+    if spec.get("textures"):
+        relink(spec["textures"])
+    animate(spec)
+    before = sample(spec)
+    rejected = {n: row["changed"] for n, row in before.items()}
+    if spec.get("report") and any(rejected.values()):
         load(spec["input"])
-        if spec.get("report"):
-            report = json.loads(Path(spec["report"]).read_bytes())
-            require(construct(report, spec) == spec["target_faces"], "wrong LOD target")
+        construct(report, spec, rejected)
         if spec.get("textures"):
             relink(spec["textures"])
         animate(spec)
         before = sample(spec)
-        rejected = {n: row["changed"] for n, row in before.items()}
-        if spec.get("report") and any(rejected.values()):
-            load(spec["input"])
-            construct(report, spec, rejected)
-            if spec.get("textures"):
-                relink(spec["textures"])
-            animate(spec)
-            before = sample(spec)
-        if spec.get("bake_frames"):
-            bake_frames(spec["end_frame"])
-        save(output, spec)
-        load(output)
-        after = sample(spec)
-        result = compare(before, after, spec)
-        result["restored_pairs"] = sum(map(len, rejected.values()))
-        result.update(maya=cmds.about(version=True), plugin=cmds.pluginInfo("fbxmaya", q=True, version=True))
-        receipt.write_text(json.dumps(result, indent=2), encoding="utf-8")
-        print(result, flush=True)
-        require(result["accepted"], "export readback exceeds tolerance")
+    if spec.get("bake_frames"):
+        bake_frames(spec["end_frame"])
+    save(output, spec)
+    load(output)
+    after = sample(spec)
+    result = compare(before, after, spec)
+    result["restored_pairs"] = sum(map(len, rejected.values()))
+    result.update(maya=cmds.about(version=True), plugin=cmds.pluginInfo("fbxmaya", q=True, version=True))
+    receipt.write_text(json.dumps(result, indent=2), encoding="utf-8")
+    print(result, flush=True)
+    require(result["accepted"], "export readback exceeds tolerance")
+    return after
+
+
+def main(manifest):
+    spec = json.loads(Path(manifest).read_bytes())
+    start()
+    try:
+        roundtrip(spec)
     finally:
         import maya.standalone
         maya.standalone.uninitialize()

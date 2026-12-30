@@ -1,6 +1,7 @@
 """Exercise an unpacked SDK with a synthetic, deforming panel in a fresh process."""
 import argparse
 import copy
+import importlib.util
 import json
 from pathlib import Path
 import subprocess
@@ -149,6 +150,22 @@ class InstalledLod(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "timed out"):
             dcc_lod_job.execute(sys.executable, script, self.target, timeout=0.1)
         self.assertFalse(self.target.exists())
+
+    def test_host_face_slots_match_effective_component_ids(self):
+        spec = importlib.util.spec_from_file_location("lod_roundtrip", root / "examples/maya/lod_roundtrip.py")
+        adapter = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(adapter)
+        self.write()
+        self.run_worker()
+        report = json.loads(self.target.read_bytes())
+        obj = report["object"]
+        slots = adapter.component_slots(obj)
+        self.assertEqual(slots, {"hinge": list(range(len(obj["faces"])))})
+        pairs = adapter.component_pairs(report, slots["hinge"], {"plate"})
+        self.assertEqual(len(pairs), len(report["quad_candidates"]))
+        obj = dict(id="base", faces=[{}, {"component_id": "tip"}, {"component_id": None},
+                                     {"component_id": "base"}, {"component_id": "tip"}])
+        self.assertEqual(adapter.component_slots(obj), {"base": [0, 2, 3], "tip": [1, 4]})
 
     def test_large_file_bypasses_only_the_transport_size_limit(self):
         self.write()
