@@ -46,6 +46,9 @@ state with the matching source revision and material data. Set
 `motion.loads_n` to an empty object to remove the load. An explicit
 time step, damping, fixed or moving attachments, link compliance and a
 translating support plane are available through the shared motion contract.
+The maximum predicted penetration uses positive zero for a touching or
+separated plane. Even a positive depth below the contact tolerance is
+retained in the report. This sign convention also applies to cloth.
 Use smaller steps for high stiffness or low mass. The method permits
 compressibility and has no exact volume constraint.
 
