@@ -1,0 +1,144 @@
+{
+  "schema_version": 1,
+  "revision": "temporal-refine-v1",
+  "depth_unit": "calibrated_metric_m",
+  "normal_convention": "camera_right_up_out",
+  "previous": {
+    "revision": "temporal-refine-v1",
+    "color": {
+      "frame_id": "frame0",
+      "metadata": {
+        "view": "main",
+        "camera_id": "cam",
+        "projection": "ortho-v1",
+        "config_digest": "config-1",
+        "display_window": [0, 0, 8, 1],
+        "data_window": [0, 0, 8, 1],
+        "exposure_ev": 0.0,
+        "color_space": "scene_linear",
+        "alpha": "opaque",
+        "time_s": 0.0
+      },
+      "valid": [true, true, true, true, true, true, true, true],
+      "channels": {
+        "Y": [0.2, 0.2, 0.8, 0.8, 0.8, 0.2, 0.2, 0.2]
+      }
+    },
+    "alpha": [0.0, 0.25, 1.0, 1.0, 0.5, 0.0, 0.0, 0.0],
+    "depth": [10.0, 10.0, 5.0, 5.0, 5.0, 10.0, 10.0, 10.0],
+    "normal": [
+      [0.0, 0.0, 1.0],
+      [0.0, 0.0, 1.0],
+      [0.0, 0.1, 0.995],
+      [0.0, 0.0, 1.0],
+      [0.0, -0.1, 0.995],
+      [0.0, 0.0, 1.0],
+      [0.0, 0.0, 1.0],
+      [0.0, 0.0, 1.0]
+    ],
+    "object_ids": [1, 1, 2, 2, 2, 1, 1, 1],
+    "confidence": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+    "protection": [
+      { "region_id": 0, "kind": "unprotected", "confidence": 1.0 },
+      { "region_id": 0, "kind": "unprotected", "confidence": 1.0 },
+      { "region_id": 42, "kind": "protected_opaque", "confidence": 0.98 },
+      { "region_id": 42, "kind": "protected_opaque", "confidence": 0.98 },
+      { "region_id": 0, "kind": "uncertain_edge", "confidence": 0.7 },
+      { "region_id": 0, "kind": "unprotected", "confidence": 1.0 },
+      { "region_id": 0, "kind": "unprotected", "confidence": 1.0 },
+      { "region_id": 0, "kind": "unprotected", "confidence": 1.0 }
+    ]
+  },
+  "current": {
+    "revision": "temporal-refine-v1",
+    "color": {
+      "frame_id": "frame1",
+      "metadata": {
+        "view": "main",
+        "camera_id": "cam",
+        "projection": "ortho-v1",
+        "config_digest": "config-1",
+        "display_window": [0, 0, 8, 1],
+        "data_window": [0, 0, 8, 1],
+        "exposure_ev": 0.0,
+        "color_space": "scene_linear",
+        "alpha": "opaque",
+        "time_s": 0.041666666666666664
+      },
+      "valid": [true, true, true, true, true, true, true, true],
+      "channels": {
+        "Y": [0.2, 0.2, 0.2, 0.8, 0.8, 0.8, 0.2, 0.2]
+      }
+    },
+    "alpha": [0.0, 0.0, 0.35, 0.1, 1.0, 0.6, 0.0, 0.0],
+    "depth": [10.0, 10.0, 10.0, 5.05, 5.02, 5.0, 10.0, 10.0],
+    "normal": [
+      [0.0, 0.0, 1.0],
+      [0.0, 0.0, 1.0],
+      [0.0, 0.0, 1.0],
+      [0.0, 0.12, 0.9927],
+      [0.0, 0.01, 0.9999],
+      [0.0, -0.08, 0.9968],
+      [0.0, 0.0, 1.0],
+      [0.0, 0.0, 1.0]
+    ],
+    "object_ids": [1, 1, 1, 2, 2, 2, 1, 1],
+    "confidence": [1.0, 1.0, 1.0, 0.95, 0.95, 0.95, 1.0, 1.0],
+    "protection": [
+      { "region_id": 0, "kind": "unprotected", "confidence": 1.0 },
+      { "region_id": 0, "kind": "unprotected", "confidence": 1.0 },
+      { "region_id": 0, "kind": "unprotected", "confidence": 1.0 },
+      { "region_id": 42, "kind": "protected_opaque", "confidence": 0.98 },
+      { "region_id": 42, "kind": "protected_opaque", "confidence": 0.98 },
+      { "region_id": 0, "kind": "uncertain_edge", "confidence": 0.7 },
+      { "region_id": 0, "kind": "unprotected", "confidence": 1.0 },
+      { "region_id": 0, "kind": "unprotected", "confidence": 1.0 }
+    ]
+  },
+  "motion": {
+    "convention": "current_to_previous_xy_down",
+    "current_to_previous": [
+      [0.0, 0.0],
+      [0.0, 0.0],
+      [0.0, 0.0],
+      [-1.0, 0.0],
+      [-1.0, 0.0],
+      [-1.0, 0.0],
+      [-1.0, 0.0],
+      [0.0, 0.0]
+    ],
+    "previous_to_current": [
+      [0.0, 0.0],
+      [0.0, 0.0],
+      [1.0, 0.0],
+      [1.0, 0.0],
+      [1.0, 0.0],
+      [1.0, 0.0],
+      [0.0, 0.0],
+      [0.0, 0.0]
+    ],
+    "visibility": [
+      "visible",
+      "visible",
+      "visible",
+      "visible",
+      "visible",
+      "visible",
+      "visible",
+      "visible"
+    ]
+  },
+  "params": {
+    "fb_consistency_px": 0.5,
+    "photometric_sigma": 0.25,
+    "depth_tolerance": 0.5,
+    "temporal_alpha_weight": 0.6,
+    "temporal_depth_weight": 0.5,
+    "temporal_normal_weight": 0.5,
+    "edge_gradient_threshold": 0.2,
+    "protected_max_update": 0.05,
+    "reset": false,
+    "scene_cut_threshold": 0.85,
+    "align_relative_depth": false
+  }
+}

@@ -197,6 +197,14 @@ const CASES: &[Case] = &[
         "schema_version",
     ),
     (
+        "render",
+        "render",
+        "refine-temporal",
+        "compute_render_ops__refine_temporal",
+        "render/refine-temporal.json",
+        "schema_version",
+    ),
+    (
         "media",
         "media",
         "denoise-plan",
