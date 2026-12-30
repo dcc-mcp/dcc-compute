@@ -1,4 +1,5 @@
 //! Skeleton containment, binding and read-only analysis of existing skins.
+pub mod clearance;
 pub mod fit;
 pub mod shell;
 mod snapshot;

@@ -26,6 +26,7 @@ pub mod spatial;
 pub mod strand;
 mod topology;
 pub mod transfer;
+pub mod uv;
 pub mod xpbd;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -501,12 +502,11 @@ fn root(parent: &mut [usize], mut n: usize) -> usize {
     }
     n
 }
-fn indexed_components(object: &Object, fs: &[ValidFace], report: &mut ComponentsReport) {
-    let n = object.vertices.len();
+fn island_parents(n: usize, triangles: impl Iterator<Item = [usize; 3]>) -> Vec<usize> {
     let mut parent: Vec<_> = (0..n).collect();
     let mut size = vec![1usize; n];
-    for f in fs {
-        for (a, b) in [(f.idx[0], f.idx[1]), (f.idx[0], f.idx[2])] {
+    for [a, b, c] in triangles {
+        for (a, b) in [(a, b), (a, c)] {
             let (mut x, mut y) = (root(&mut parent, a), root(&mut parent, b));
             if x == y {
                 continue;
@@ -518,6 +518,11 @@ fn indexed_components(object: &Object, fs: &[ValidFace], report: &mut Components
             size[x] += size[y];
         }
     }
+    parent
+}
+fn indexed_components(object: &Object, fs: &[ValidFace], report: &mut ComponentsReport) {
+    let n = object.vertices.len();
+    let mut parent = island_parents(n, fs.iter().map(|f| f.idx));
     // Count all groups, but allocate stable-ID details only for the bounded result.
     let mut members = vec![0usize; n];
     let mut face_counts = vec![0usize; n];

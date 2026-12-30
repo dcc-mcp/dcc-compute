@@ -303,6 +303,46 @@ pub fn project_contours(
     project(input, true)
 }
 
+pub(crate) fn raster_triangle(
+    [p0, p1, p2]: [[f64; 2]; 3],
+    width: u32,
+    height: u32,
+    work: &mut u64,
+    mut visit: impl FnMut(usize, [f64; 3]),
+) -> Result<(), String> {
+    let area = edge_fn(p0, p1, p2);
+    if !area.is_finite() {
+        return Err("unrepresentable projected area".into());
+    }
+    if area.abs() <= 1e-12 {
+        return Ok(());
+    }
+
+    let min_x = p0[0].min(p1[0]).min(p2[0]).floor().max(0.0) as u32;
+    let max_x = p0[0].max(p1[0]).max(p2[0]).ceil().min(width as f64) as u32;
+    let min_y = p0[1].min(p1[1]).min(p2[1]).floor().max(0.0) as u32;
+    let max_y = p0[1].max(p1[1]).max(p2[1]).ceil().min(height as f64) as u32;
+
+    *work = work
+        .checked_sub(
+            u64::from(max_x.saturating_sub(min_x)) * u64::from(max_y.saturating_sub(min_y)),
+        )
+        .ok_or("projection work budget exceeded")?;
+    for y in min_y..max_y {
+        let py = y as f64 + 0.5;
+        for x in min_x..max_x {
+            let px = x as f64 + 0.5;
+            let w0 = edge_fn(p1, p2, [px, py]) / area;
+            let w1 = edge_fn(p2, p0, [px, py]) / area;
+            let w2 = edge_fn(p0, p1, [px, py]) / area;
+            if w0 >= -1e-9 && w1 >= -1e-9 && w2 >= -1e-9 {
+                visit(y as usize * width as usize + x as usize, [w0, w1, w2]);
+            }
+        }
+    }
+    Ok(())
+}
+
 fn project(
     mut input: ReferenceProjectionInput,
     include_contour: bool,
@@ -475,56 +515,27 @@ fn project(
             continue;
         };
 
-        let area = edge_fn(p0, p1, p2);
-        if !area.is_finite() {
-            return Err("unrepresentable projected area".into());
-        }
-        if area.abs() <= 1e-12 {
-            continue;
-        }
-
-        let min_x = p0[0].min(p1[0]).min(p2[0]).floor().max(0.0) as u32;
-        let max_x = p0[0]
-            .max(p1[0])
-            .max(p2[0])
-            .ceil()
-            .min(input.image_width as f64) as u32;
-        let min_y = p0[1].min(p1[1]).min(p2[1]).floor().max(0.0) as u32;
-        let max_y = p0[1]
-            .max(p1[1])
-            .max(p2[1])
-            .ceil()
-            .min(input.image_height as f64) as u32;
-
-        work = work
-            .checked_sub(
-                u64::from(max_x.saturating_sub(min_x)) * u64::from(max_y.saturating_sub(min_y)),
-            )
-            .ok_or("projection work budget exceeded")?;
-        for y in min_y..max_y {
-            let py = y as f64 + 0.5;
-            for x in min_x..max_x {
-                let px = x as f64 + 0.5;
-                let w0 = edge_fn(p1, p2, [px, py]) / area;
-                let w1 = edge_fn(p2, p0, [px, py]) / area;
-                let w2 = edge_fn(p0, p1, [px, py]) / area;
-                if w0 >= -1e-9 && w1 >= -1e-9 && w2 >= -1e-9 {
-                    let inv_z = w0 / z0 + w1 / z1 + w2 / z2;
-                    if !inv_z.is_finite() || inv_z <= 0.0 {
-                        continue;
-                    }
-                    let z = 1.0 / inv_z;
-                    let idx = y as usize * input.image_width as usize + x as usize;
-                    if z < depth_buf[idx]
-                        || (z == depth_buf[idx]
-                            && face_buf[idx].is_some_and(|id| f.face_id.as_str() < id))
-                    {
-                        depth_buf[idx] = z;
-                        face_buf[idx] = Some(f.face_id.as_str());
-                    }
+        raster_triangle(
+            [p0, p1, p2],
+            input.image_width,
+            input.image_height,
+            &mut work,
+            |idx, [w0, w1, w2]| {
+                let inv_z = w0 / z0 + w1 / z1 + w2 / z2;
+                if !inv_z.is_finite() || inv_z <= 0.0 {
+                    return;
                 }
-            }
-        }
+                let z = 1.0 / inv_z;
+
+                if z < depth_buf[idx]
+                    || (z == depth_buf[idx]
+                        && face_buf[idx].is_some_and(|id| f.face_id.as_str() < id))
+                {
+                    depth_buf[idx] = z;
+                    face_buf[idx] = Some(f.face_id.as_str());
+                }
+            },
+        )?;
     }
 
     let mut reference_pixels = 0usize;

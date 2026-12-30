@@ -26,7 +26,7 @@ pub struct Direction {
     /// Row-major image values on the measured source contour only.
     pub pixels: Vec<Option<f64>>,
 }
-fn boundary(mask: &[bool], hidden: &[bool], width: usize) -> Vec<usize> {
+pub(crate) fn boundary(mask: &[bool], hidden: &[bool], width: usize) -> Vec<usize> {
     let h = mask.len() / width;
     (0..mask.len())
         .filter(|&i| {

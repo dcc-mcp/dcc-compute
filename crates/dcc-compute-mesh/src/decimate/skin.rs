@@ -33,6 +33,9 @@ pub struct Skin {
     pub max_influences: usize,
     pub max_deviation_m: f64,
     pub pose_weight: f64,
+    /// Optional adapter-declared precision. Applied only to newly mixed rows.
+    #[serde(default)]
+    pub export_weight_floor: f64,
 }
 
 #[derive(Debug, Serialize)]
@@ -43,11 +46,26 @@ pub struct PoseError {
 }
 
 struct Posed {
-    triangles: Vec<Tri>,
-    normals: BTreeMap<String, V>,
+    guard: super::guard::Guard,
+    normals: Vec<V>,
+    points: Vec<V>,
+    quadrics: Option<Vec<super::Quadric>>,
 }
 
-pub(super) struct Reference(Vec<Posed>);
+pub(super) struct Reference {
+    frames: Vec<Posed>,
+    pub(super) guards: Vec<super::adaptive::Orientation>,
+    active: Vec<Vec<(usize, f64)>>,
+    character: bool,
+}
+
+fn influences(row: &[f64]) -> Vec<(usize, f64)> {
+    row.iter()
+        .copied()
+        .enumerate()
+        .filter(|&(_, w)| w > 0.)
+        .collect()
+}
 
 fn inverse(j: &Joint) -> bool {
     rigid(&j.bind, 1e-8)
@@ -79,9 +97,11 @@ impl Skin {
             .collect()
     }
 
-    fn valid_row(&self, row: &[f64]) -> bool {
+    pub(super) fn valid_row(&self, row: &[f64]) -> bool {
         row.len() == self.joints.len()
-            && row.iter().all(|v| (0.0..=1.).contains(v))
+            && row
+                .iter()
+                .all(|v| (0.0..=1.).contains(v) && (*v == 0. || *v >= self.export_weight_floor))
             && row.iter().filter(|&&x| x > 0.).count() <= self.max_influences
             && (row.iter().sum::<f64>() - 1.).abs() <= 1e-9
     }
@@ -91,10 +111,14 @@ impl Skin {
         object: &Object,
         mesh: &Topology,
         locked: &mut BTreeSet<String>,
+        request: &super::Request,
     ) -> Result<Reference, String> {
-        if !(1..=64).contains(&self.joints.len())
+        let dense = request.silhouette_weight > 0.;
+        let character = request.character.is_some();
+        if !(1..=512).contains(&self.joints.len())
             || !(1..=8).contains(&self.max_influences)
-            || !(1..=4).contains(&self.poses.len())
+            || !(0.0..=0.1).contains(&self.export_weight_floor)
+            || !(1..=12).contains(&self.poses.len())
             || !(1..=16).contains(&self.clips.len())
             || self.clips.iter().any(|(k, v)| !id(k) || !digest(v))
             || self.weights.len() != object.vertices.len()
@@ -133,7 +157,6 @@ impl Skin {
             locked.insert(v.clone());
         }
         let mut poses = BTreeSet::new();
-        let mut result = vec![];
         for pose in &self.poses {
             if !id(&pose.id)
                 || !poses.insert(&pose.id)
@@ -145,45 +168,96 @@ impl Skin {
             {
                 return Err("invalid source pose or clip reference".into());
             }
-            let triangles = self.triangles(pose, object, mesh);
-            let mut normals = BTreeMap::new();
-            for (face, &tri) in object.faces.iter().zip(&triangles) {
+        }
+        let active: Vec<_> = object
+            .vertices
+            .iter()
+            .map(|v| influences(&self.weights[&v.id]))
+            .collect();
+        let count = if object.faces.len() < 2048 {
+            1
+        } else {
+            super::parallel::workers()
+        };
+        let result = super::parallel::ordered(&self.poses, count, |pose| {
+            let points: Vec<_> = mesh
+                .points
+                .iter()
+                .zip(&active)
+                .map(|(&point, row)| {
+                    blend(&self.joints, &pose.joint_world, point, row.iter().copied())
+                })
+                .collect();
+            let triangles: Vec<_> = object
+                .faces
+                .iter()
+                .map(|f| f.vertices.map(|i| points[i]))
+                .collect();
+            let mut normals = Vec::new();
+            for &tri in &triangles {
                 let n = edit::normal(tri);
                 if !valid_triangle(tri, n) {
                     return Err("degenerate skinned source triangle".into());
                 }
-                normals.insert(face.id.clone(), n);
+                normals.push(n);
             }
-            result.push(Posed { triangles, normals })
-        }
-        Ok(Reference(result))
+            let quadrics = if character && pose.objective {
+                let mut q = super::quadrics(object, &points);
+                if dense && self.pose_weight > 0. {
+                    let contour =
+                        super::contour::planes(object, mesh, &points, request.silhouette_weight)?;
+                    for (plane, rim) in q.iter_mut().zip(contour) {
+                        plane.add(&rim);
+                    }
+                }
+                Some(q)
+            } else {
+                None
+            };
+            Ok(Posed {
+                guard: super::guard::Guard::new(triangles, self.max_deviation_m, dense)
+                    .protect(object, request)?,
+                normals,
+                quadrics,
+                points,
+            })
+        })?;
+        Ok(Reference {
+            frames: result,
+            guards: Vec::new(),
+            active,
+            character,
+        })
     }
 
-    pub(super) fn edge_penalty(&self, a: &str, b: &str, p: V, t: f64) -> f64 {
-        // Compare both endpoint weight vectors at the proposed rest point.
-        // Objective poses influence ranking. Every pose must pass the gate.
-        let mut sum = 0.;
-        for pose in self.poses.iter().filter(|p| p.objective) {
-            let d = sub(self.deform(pose, a, p), self.deform(pose, b, p));
-            sum += dot(d, d)
-        }
-        self.pose_weight * (t * t + (1. - t).powi(2)) * sum
-    }
-
-    pub(super) fn transfer(&mut self, step: &Step) -> Result<(), &'static str> {
+    fn merged(&self, step: &Step) -> Result<Vec<f64>, &'static str> {
         let a = &self.weights[step.keep];
         let b = &self.weights[step.remove];
-        let row: Vec<_> = a
+        let mut row: Vec<_> = a
             .iter()
             .zip(b)
             .map(|(a, b)| (1. - step.t) * a + step.t * b)
             .collect();
+        if self.export_weight_floor > 0.
+            && row.iter().any(|&w| w > 0. && w < self.export_weight_floor)
+        {
+            for w in &mut row {
+                if *w < self.export_weight_floor {
+                    *w = 0.;
+                }
+            }
+            let total = row.iter().sum::<f64>();
+            if total <= 0. {
+                return Err("influence_limit");
+            }
+            for w in &mut row {
+                *w /= total;
+            }
+        }
         if !self.valid_row(&row) {
             return Err("influence_limit");
         }
-        self.weights.remove(step.remove);
-        self.weights.insert(step.keep.to_string(), row);
-        Ok(())
+        Ok(row)
     }
 }
 
@@ -193,43 +267,158 @@ fn valid_triangle([a, b, c]: Tri, normal: V) -> bool {
 }
 
 impl Reference {
-    pub(super) fn check(
-        &self,
+    pub(super) fn objective_points(&self) -> impl Iterator<Item = &[V]> {
+        self.frames
+            .iter()
+            .filter(|f| f.quadrics.is_some())
+            .map(|f| f.points.as_slice())
+    }
+    pub(super) fn peak_strain(&self, t: &Topology, a: usize, b: usize) -> f64 {
+        let rest = len(sub(t.points[a], t.points[b]));
+        self.frames
+            .iter()
+            .filter(|f| f.quadrics.is_some())
+            .map(|f| {
+                (len(sub(f.points[a], f.points[b])) / rest - 1.)
+                    .abs()
+                    .min(1.)
+            })
+            .fold(0., f64::max)
+    }
+
+    pub(super) fn penalty(&self, skin: &Skin, [a, b]: [usize; 2], p: V, t: f64) -> f64 {
+        if skin.pose_weight == 0. {
+            return 0.;
+        }
+        // Total variation between sparse weight rows captures an influence
+        // change even when two joints happen to coincide in a sampled frame.
+        let variation = if self.character {
+            self.active[a]
+                .iter()
+                .map(|&(i, x)| {
+                    let y = self.active[b]
+                        .iter()
+                        .find(|(j, _)| i == *j)
+                        .map_or(0., |x| x.1);
+                    (x - y).max(0.)
+                })
+                .sum::<f64>()
+        } else {
+            0.
+        };
+        let mut peak = 0_f64;
+        let mut sum = 0.;
+        let mut count = 0;
+        for (pose, frame) in skin
+            .poses
+            .iter()
+            .zip(&self.frames)
+            .filter(|(p, _)| p.objective)
+        {
+            let [x, y] = [a, b].map(|i| {
+                blend(
+                    &skin.joints,
+                    &pose.joint_world,
+                    p,
+                    self.active[i].iter().copied(),
+                )
+            });
+            let delta = sub(x, y);
+            let mut cost = dot(delta, delta);
+            if let Some(q) = &frame.quadrics {
+                // LBS is linear in the weights at a fixed trial position.
+                // Assess the merged point in each pose, including the cost
+                // accumulated from previously removed incident planes.
+                let [x, y, z] = crate::lerp(x, y, t);
+                let h = [x, y, z, 1.];
+                let span = sub(frame.points[a], frame.points[b]);
+                cost = (cost + variation.powi(2) * dot(span, span)) * (t * t + (1. - t).powi(2))
+                    + (q[a].evaluate(h, h) + q[b].evaluate(h, h)).max(0.);
+            }
+            peak = peak.max(cost);
+            sum += cost;
+            count += 1;
+        }
+        if self.character {
+            skin.pose_weight * (0.75 * peak + 0.25 * sum / f64::from(count.max(1)))
+        } else {
+            skin.pose_weight * (t * t + (1. - t).powi(2)) * sum
+        }
+    }
+
+    pub(super) fn apply(
+        &mut self,
+        skin: &mut Skin,
+        step: &Step,
+        work: &mut usize,
+    ) -> Result<(), &'static str> {
+        let row = skin.merged(step)?;
+        let mut changes = Vec::new();
+        let active = influences(&row);
+        let mut checked = Vec::with_capacity(self.guards.len());
+        for guard in &mut self.guards {
+            *work = work
+                .checked_sub(step.patch.next.len())
+                .ok_or("work_budget")?;
+            checked.push(guard.trial(skin, step, &active)?);
+        }
+        let [a, b] = step.ends;
+        for (pose, old) in skin.poses.iter().zip(&self.frames) {
+            let point = blend(
+                &skin.joints,
+                &pose.joint_world,
+                step.point,
+                active.iter().copied(),
+            );
+            let mut next = Vec::with_capacity(step.patch.next.len());
+            for face in &step.patch.next {
+                let tri = face.ids.map(|v| if v == a { point } else { old.points[v] });
+                let n = edit::normal(tri);
+                if !valid_triangle(tri, n) || dot(old.normals[face.index], n) <= 0. {
+                    return Err("pose_orientation_limit");
+                }
+                next.push((face.index, tri));
+            }
+            changes.push((
+                point,
+                old.guard
+                    .trial(&step.patch.old, &next, work, "pose_error_limit")?,
+            ));
+        }
+        for (old, (point, change)) in self.frames.iter_mut().zip(changes) {
+            old.guard.commit(&step.patch.old, change);
+            old.points[a] = point;
+            if let Some(q) = &mut old.quadrics {
+                let removed = q[b];
+                q[a].add(&removed);
+            }
+        }
+        for (guard, p) in self.guards.iter_mut().zip(checked) {
+            guard.commit(step, p);
+        }
+        self.active[a] = active;
+        self.active[b].clear();
+        skin.weights.remove(step.remove);
+        skin.weights.insert(step.keep.into(), row);
+        Ok(())
+    }
+
+    pub(super) fn finish(
+        self,
         skin: &Skin,
         object: &Object,
         mesh: &Topology,
-        work: &mut usize,
-    ) -> Result<Vec<PoseError>, &'static str> {
-        let mut errors = vec![];
-        for (pose, old) in skin.poses.iter().zip(&self.0) {
-            let triangles = skin.triangles(pose, object, mesh);
-            for (f, &tri) in object.faces.iter().zip(&triangles) {
-                let n = edit::normal(tri);
-                if !valid_triangle(tri, n) || dot(old.normals[&f.id], n) <= 0. {
-                    return Err("pose_orientation_limit");
-                }
-            }
-            let deviation = edit::sample_stats(&old.triangles, &triangles, work)?;
-            if deviation.max_m > skin.max_deviation_m {
-                return Err("pose_error_limit");
-            }
-            errors.push(PoseError {
-                id: pose.id.clone(),
-                objective: pose.objective,
-                deviation,
-            })
-        }
-        Ok(errors)
-    }
-
-    pub(super) fn initial(&self, skin: &Skin) -> Vec<PoseError> {
-        self.0
-            .iter()
+    ) -> Result<Vec<PoseError>, String> {
+        self.frames
+            .into_iter()
             .zip(&skin.poses)
-            .map(|(old, p)| PoseError {
-                id: p.id.clone(),
-                objective: p.objective,
-                deviation: edit::SampleStats::unchanged(old.triangles.len()),
+            .map(|(old, pose)| {
+                let triangles = skin.triangles(pose, object, mesh);
+                Ok(PoseError {
+                    id: pose.id.clone(),
+                    objective: pose.objective,
+                    deviation: old.guard.verify(&triangles)?,
+                })
             })
             .collect()
     }

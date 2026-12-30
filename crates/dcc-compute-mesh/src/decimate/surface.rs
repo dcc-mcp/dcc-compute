@@ -54,7 +54,7 @@ impl Corner {
             && self.tangent[3].abs() == 1.
     }
 
-    fn interpolate(&self, b: &Self, t: f64) -> Result<Self, &'static str> {
+    pub(super) fn interpolate(&self, b: &Self, t: f64) -> Result<Self, &'static str> {
         fn normalized(v: V) -> Result<V, &'static str> {
             let l = len(v);
             if l < 1e-8 {
@@ -265,26 +265,41 @@ impl Surface {
         }
         self.texel_weight_m.powi(2) * (t * t + (1. - t).powi(2)) * sum
     }
+}
 
-    pub(super) fn transfer(
-        &mut self,
+// The two faces incident to a seam establish the correspondence between
+// the two sides. Reject junctions and prevent a side from disappearing.
+struct Side<'a> {
+    charts: &'a [String],
+    endpoints: [&'a Corner; 2],
+    merged: Corner,
+}
+
+impl<'a> Side<'a> {
+    fn pair(
+        surface: &'a Surface,
         step: &Step,
-        a: &Corner,
-        b: &Corner,
-    ) -> Result<(), &'static str> {
-        let merged = a.interpolate(b, step.t)?;
-        let mut survivors = BTreeMap::new();
-        for f in &step.object.faces {
-            let mut record = self.faces.remove(&f.id).expect("validated face");
-            for (i, &v) in f.vertices.iter().enumerate() {
-                if step.object.vertices[v].id == step.keep {
-                    record.corners[i] = merged.clone();
-                }
-            }
-            survivors.insert(f.id.clone(), record);
+        slots: [(usize, usize, usize); 2],
+    ) -> Result<[Self; 2], &'static str> {
+        let side = |(i, a, b): (usize, usize, usize)| -> Result<Self, &'static str> {
+            let face = &surface.faces[&step.object.faces[i].id];
+            let endpoints = [&face.corners[a], &face.corners[b]];
+            Ok(Self {
+                charts: &face.charts,
+                endpoints,
+                merged: endpoints[0].interpolate(endpoints[1], step.t)?,
+            })
+        };
+        let result = [side(slots[0])?, side(slots[1])?];
+        let [x, y] = &result;
+        if x.charts == y.charts
+            && (x.endpoints[0] == y.endpoints[0]
+                || x.endpoints[1] == y.endpoints[1]
+                || x.merged == y.merged)
+        {
+            return Err("seam_limit");
         }
-        self.faces = survivors;
-        Ok(())
+        Ok(result)
     }
 }
 
@@ -295,26 +310,85 @@ impl Reference {
         object: &Object,
         mesh: &Topology,
     ) -> Result<(f64, f64), &'static str> {
+        let mut density = 0_f64;
+        let mut normal = 0_f64;
+        for f in &object.faces {
+            let (d, n) = self.check_face(
+                surface,
+                &f.id,
+                &surface.faces[&f.id],
+                f.vertices.map(|i| mesh.points[i]),
+            )?;
+            density = density.max(d);
+            normal = normal.max(n);
+        }
+        Ok((density, normal))
+    }
+    pub(super) fn trial(
+        &self,
+        surface: &Surface,
+        step: &Step,
+        merged: &Corner,
+    ) -> Result<Vec<(String, Face)>, &'static str> {
+        let paired = step
+            .patch
+            .seam
+            .map(|slots| Side::pair(surface, step, slots))
+            .transpose()?;
+        let mut used = [false; 2];
+        let mut changes = Vec::with_capacity(step.patch.next.len());
+        for face in &step.patch.next {
+            let id = &step.object.faces[face.index].id;
+            let mut current = surface.faces[id].clone();
+            for (j, &v) in face.ids.iter().enumerate() {
+                if step.object.vertices[v].id == step.keep {
+                    current.corners[j] = if let Some(sides) = &paired {
+                        let index = usize::from(face.from_removed);
+                        let side = sides
+                            .iter()
+                            .position(|s| {
+                                s.charts == current.charts
+                                    && s.endpoints[index] == &current.corners[j]
+                            })
+                            .ok_or("seam_limit")?;
+                        used[side] = true;
+                        sides[side].merged.clone()
+                    } else {
+                        merged.clone()
+                    };
+                }
+            }
+            self.check_face(surface, id, &current, face.points)?;
+            changes.push((id.clone(), current));
+        }
+        if paired.is_some() && !used.into_iter().all(|x| x) {
+            return Err("seam_limit");
+        }
+        Ok(changes)
+    }
+    fn check_face(
+        &self,
+        surface: &Surface,
+        id: &str,
+        current: &Face,
+        tri: Tri,
+    ) -> Result<(f64, f64), &'static str> {
         let mut max_density = 0_f64;
         let mut max_angle = 0_f64;
-        for f in &object.faces {
-            let original = &self.0[&f.id];
-            let current = &surface.faces[&f.id];
-            let tri = f.vertices.map(|i| mesh.points[i]);
-            let face_normal = edit::normal(tri);
-            if dot(original.normal, face_normal) <= 0. {
-                return Err("normal_error_limit");
-            }
-            max_angle = max_angle.max(angle(original.normal, face_normal));
-            for (a, b) in original.corners.iter().zip(&current.corners) {
-                max_angle = max_angle
-                    .max(angle(a.normal, b.normal))
-                    .max(angle(a.direction(), b.direction()));
-            }
-            let next = densities(current, tri, &surface.sets).ok_or("uv_error_limit")?;
-            for (before, after) in original.density.iter().zip(next) {
-                max_density = max_density.max(before.change(&after).ok_or("uv_error_limit")?);
-            }
+        let original = &self.0[id];
+        let face_normal = edit::normal(tri);
+        if dot(original.normal, face_normal) <= 0. {
+            return Err("normal_error_limit");
+        }
+        max_angle = max_angle.max(angle(original.normal, face_normal));
+        for (a, b) in original.corners.iter().zip(&current.corners) {
+            max_angle = max_angle
+                .max(angle(a.normal, b.normal))
+                .max(angle(a.direction(), b.direction()));
+        }
+        let next = densities(current, tri, &surface.sets).ok_or("uv_error_limit")?;
+        for (before, after) in original.density.iter().zip(next) {
+            max_density = max_density.max(before.change(&after).ok_or("uv_error_limit")?);
         }
         if max_density > surface.max_density_change {
             return Err("uv_error_limit");

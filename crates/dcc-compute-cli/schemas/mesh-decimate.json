@@ -25,6 +25,7 @@
         "transform_determinant": { "type": "number" },
         "vertices": {
           "type": "array",
+          "maxItems": 100000,
           "items": {
             "type": "object",
             "properties": {
@@ -42,6 +43,7 @@
         },
         "faces": {
           "type": "array",
+          "maxItems": 200000,
           "items": {
             "type": "object",
             "properties": {
@@ -92,11 +94,97 @@
     "max_collapses": {
       "type": "integer",
       "minimum": 1,
-      "maximum": 512
+      "maximum": 100000
     },
     "max_deviation_m": {
       "type": ["number", "null"],
       "minimum": 0
+    },
+    "review": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "sampling": {
+          "type": ["object", "null"],
+          "properties": {
+            "max_poses": { "type": "integer", "minimum": 1, "maximum": 12 },
+            "tolerance_m": { "type": "number", "minimum": 0, "maximum": 1000000 }
+          },
+          "required": ["max_poses", "tolerance_m"],
+          "additionalProperties": false
+        },
+        "signals": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "width": { "type": "integer", "minimum": 2, "maximum": 2048 },
+              "height": { "type": "integer", "minimum": 2, "maximum": 2048 },
+              "rgb": {
+                "type": "array", "minItems": 12, "maxItems": 12582912,
+                "items": { "type": "integer", "minimum": 0, "maximum": 255 }
+              }
+            },
+            "required": ["width", "height", "rgb"],
+            "additionalProperties": false
+          }
+        },
+        "texture_weight_m": { "type": "number", "minimum": 0, "maximum": 1000 },
+        "max_surface_p95_m": { "type": ["number", "null"], "minimum": 0 },
+        "max_mask_error": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+        "max_uv_p95_texels": { "type": ["number", "null"], "minimum": 0 },
+        "max_color_p95": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+        "retry": { "type": "boolean", "default": false }
+      }
+    },
+    "character": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "edge_flow_weight": { "type": "number", "minimum": 0, "maximum": 1000000, "default": 0 },
+        "global_flow_weight": { "type": "number", "minimum": 0, "maximum": 1000000, "default": 0 },
+        "singularity_weight": { "type": "number", "minimum": 0, "maximum": 1000000, "default": 0 },
+        "symmetry_weight": { "type": "number", "minimum": 0, "maximum": 1000000, "default": 0 },
+        "symmetry_plane": { "type": ["array", "null"], "minItems": 4, "maxItems": 4, "items": { "type": "number" } },
+        "joint_loop_weight": { "type": "number", "minimum": 0, "maximum": 1000000, "default": 0 },
+        "semantic_lines": { "$ref": "#/$defs/guide_lines" },
+        "joint_loops": { "$ref": "#/$defs/guide_lines" },
+        "layer_distance_m": { "type": "number", "minimum": 0, "maximum": 1000000, "default": 0 },
+        "simplify_seams": { "type": "boolean", "default": false },
+        "parts": {
+          "type": "object",
+          "propertyNames": { "minLength": 1, "maxLength": 256 },
+          "maxProperties": 200000,
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "role": {
+                "enum": ["generic", "body", "face", "eye", "hand", "garment", "hair", "accessory", "appendage"]
+              },
+              "importance": { "type": "number", "minimum": 0.01, "maximum": 100 },
+              "min_faces": { "type": "integer", "minimum": 0, "maximum": 200000 }
+            }
+          }
+        }
+      }
+    },
+    "topology_guides": { "$ref": "#/properties/character" },
+    "layer_scope": { "enum": ["faces", "islands", "measure"], "default": "faces" },
+    "layer_crossing_tolerance_m": { "type": "number", "minimum": 1e-12, "maximum": 1 },
+    "quad_materials": {
+      "type": "array", "uniqueItems": true, "maxItems": 200000,
+      "items": { "type": "string", "minLength": 1, "maxLength": 256 }
+    },
+    "shape_weight": { "type": "number", "minimum": 0, "maximum": 100, "default": 0 },
+    "topology_min_angle_deg": { "type": ["number", "null"], "minimum": 0, "maximum": 60 },
+    "simplify_boundary": { "type": "boolean", "default": false },
+    "allow_locked_targets": { "type": "boolean", "default": false },
+    "silhouette_weight": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1000000,
+      "default": 0
     },
     "feature_angle_deg": {
       "type": "number",
@@ -133,6 +221,30 @@
         },
         "skin": {
           "$ref": "#/$defs/skin"
+        },
+        "morphs": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "component_id", "offsets_m", "weight", "max_deviation_m"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1, "maxLength": 256 },
+              "component_id": { "type": "string", "minLength": 1, "maxLength": 256 },
+              "offsets_m": {
+                "type": "object", "minProperties": 1, "maxProperties": 100000,
+                "additionalProperties": { "$ref": "#/$defs/vec3" }
+              },
+              "normal_deltas": {
+                "type": "object", "maxProperties": 100000,
+                "additionalProperties": { "$ref": "#/$defs/vec3" }
+              },
+              "weight": { "type": "number", "minimum": 0, "maximum": 1000000 },
+              "max_deviation_m": { "type": "number", "minimum": 0, "maximum": 1000000 }
+            }
+          }
         }
       },
       "additionalProperties": false,
@@ -229,7 +341,7 @@
             "$ref": "#/$defs/transform"
           },
           "minItems": 1,
-          "maxItems": 64
+          "maxItems": 512
         }
       },
       "required": ["id", "clip", "time_s", "objective", "joint_world"],
@@ -244,7 +356,7 @@
             "$ref": "#/$defs/joint"
           },
           "minItems": 1,
-          "maxItems": 64
+          "maxItems": 512
         },
         "clips": {
           "type": "object",
@@ -260,7 +372,7 @@
             "$ref": "#/$defs/pose"
           },
           "minItems": 1,
-          "maxItems": 4
+          "maxItems": 256
         },
         "weights": {
           "type": "object",
@@ -272,9 +384,9 @@
               "maximum": 1
             },
             "minItems": 1,
-            "maxItems": 64
+            "maxItems": 512
           },
-          "maxProperties": 512
+          "maxProperties": 100000
         },
         "locked_vertices": {
           "type": "array",
@@ -284,7 +396,7 @@
             "maxLength": 256
           },
           "minItems": 0,
-          "maxItems": 512,
+          "maxItems": 100000,
           "uniqueItems": true
         },
         "max_influences": {
@@ -297,6 +409,7 @@
           "minimum": 0,
           "maximum": 1000000
         },
+        "export_weight_floor": { "type": "number", "minimum": 0, "maximum": 0.1, "default": 0 },
         "pose_weight": {
           "type": "number",
           "minimum": 0,
@@ -422,14 +535,14 @@
             "minItems": 0,
             "maxItems": 16
           },
-          "maxProperties": 512
+          "maxProperties": 200000
         },
         "faces": {
           "type": "object",
           "additionalProperties": {
             "$ref": "#/$defs/corners"
           },
-          "maxProperties": 512
+          "maxProperties": 200000
         },
         "max_density_change": {
           "type": "number",
@@ -449,8 +562,60 @@
       },
       "required": ["sets", "textures", "faces", "max_density_change", "max_normal_deg", "texel_weight_m"],
       "additionalProperties": false
-    }
+    },
+    "guide_line": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["vertices"],
+      "properties": {
+        "vertices": { "type": "array", "minItems": 2, "items": { "type": "string", "minLength": 1, "maxLength": 256 } },
+        "closed": { "type": "boolean", "default": false },
+        "weight": { "type": "number", "minimum": 0, "maximum": 1000000, "default": 0 },
+        "hard": { "type": "boolean", "default": false }
+      }
+    },
+    "guide_lines": { "type": "array", "items": { "$ref": "#/$defs/guide_line" }, "maxItems": 200000 }
   },
+  "allOf": [
+    {
+      "if": {
+        "required": ["review"],
+        "properties": {
+          "review": {
+            "required": ["sampling"],
+            "properties": {"sampling": {"type": "object"}}
+          }
+        }
+      },
+      "then": {
+        "required": ["attributes"],
+        "properties": {"attributes": {"required": ["skin"]}}
+      },
+      "else": {
+        "properties": {
+          "attributes": {
+            "properties": {
+              "skin": {"properties": {"poses": {"maxItems": 12}}}
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": ["layer_scope"],
+        "properties": {"layer_scope": {"enum": ["islands", "measure"]}}
+      },
+      "then": {"required": ["layer_crossing_tolerance_m"]}
+    },
+    {
+      "if": {"required": ["layer_crossing_tolerance_m"]},
+      "then": {
+        "required": ["max_deviation_m"],
+        "properties": {"max_deviation_m": {"type": "number"}}
+      }
+    }
+  ],
   "oneOf": [
     {
       "required": ["target_faces"]
@@ -468,16 +633,6 @@
       "max_deviation_m": {
         "type": "number",
         "minimum": 0
-      },
-      "object": {
-        "properties": {
-          "vertices": {
-            "maxItems": 512
-          },
-          "faces": {
-            "maxItems": 512
-          }
-        }
       }
     }
   }

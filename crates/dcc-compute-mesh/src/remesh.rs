@@ -226,6 +226,7 @@ pub fn remesh(r: Request) -> Result<Report, String> {
         &r.face_materials,
         &r.protected_edges,
         r.feature_angle_deg,
+        true,
     )?;
     let mut selected: BTreeSet<_> = r.selected_faces.iter().collect();
     if selected.len() != r.selected_faces.len() {
