@@ -76,6 +76,31 @@ fn analytic_footprint_oracle_10_cycles_at_8_texels() {
 }
 
 #[test]
+fn filtered_wave_matches_the_analytic_centers_and_portable_payload() {
+    let request: FieldEvalRequest = serde_json::from_str(include_str!(
+        "../../../examples/texture/evaluate-field.json"
+    ))
+    .unwrap();
+    // The first two box averages are both 2/(5*pi). Their slopes have
+    // opposite signs. Test the actual payload too, since a one-bit change
+    // can invalidate an otherwise equivalent client's cache.
+    let report = evaluate_field(request).unwrap();
+    assert_eq!(report.values.len(), 2);
+    for (i, value) in report.values.iter().enumerate() {
+        assert_approx(*value, 2. / (5. * PI), 1e-15, "box average");
+        let u = (i as f64 + 0.5) / 8.;
+        let (dx, dy) =
+            evaluate_sine_derivatives_uv(10., 0., 0., u, 0.5, 0.125, 0.125, FilterMode::ExactBox);
+        assert_approx(dx, [8., -8.][i], 1e-13, "filtered slope");
+        assert_eq!(dy, 0.);
+    }
+    assert_eq!(
+        report.payload_digest,
+        "99235a8da8d8586861c4115d4520dd69ca2e17258c4de7ced66917e659355cae"
+    );
+}
+
+#[test]
 fn wrapped_8x8_stencil_and_mip_dependency_oracle() {
     // Reference oracle from dcc-compute#44 comment 8136562662:
     // Periodic unit-spacing 8x8 height grid initially zero, edit (0, 3) to 1.0.

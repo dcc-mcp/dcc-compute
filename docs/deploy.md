@@ -200,6 +200,10 @@ differences in a previous build. The largest was about 3.25e-13. The
 circular sweep's raw geometry digest differed even at a 1e-12 comparison
 threshold. The mesh crate now uses a pinned software math implementation
 for the observed curve profile, bend and twist angles, and ribbon damping.
+On Intel macOS the periodic field example also produced a different
+sample digest from the same input on Windows and Linux. The
+[texture kernel](texture-contract.md#portable-wave-samples) uses the same
+pinned math for sine samples, analytic slopes and footprint attenuation.
 JSON decimal decoding also uses `float_roundtrip` at the workspace level.
 Selecting an unrelated solver used to change decoding for fractional
 strand and ribbon coordinates through Cargo feature unification.

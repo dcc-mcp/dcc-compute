@@ -170,7 +170,7 @@ pub fn sinc(x: f64) -> f64 {
     if x.abs() < 1e-12 {
         1.0
     } else {
-        x.sin() / x
+        libm::sin(x) / x
     }
 }
 
@@ -222,7 +222,7 @@ pub fn evaluate_field_uv(
             cycles_y,
             phase_rad,
         } => {
-            let base = (2.0 * PI * (cycles_x * u + cycles_y * v) + phase_rad).sin();
+            let base = libm::sin(2.0 * PI * (cycles_x * u + cycles_y * v) + phase_rad);
             match filter_mode {
                 FilterMode::Point => base,
                 FilterMode::ExactBox => {
@@ -318,7 +318,7 @@ pub fn evaluate_sine_derivatives_uv(
         FilterMode::Point => 1.0,
         FilterMode::ExactBox => box_filter_gain(cycles_x, du) * box_filter_gain(cycles_y, dv),
     };
-    let c = (2.0 * PI * (cycles_x * u + cycles_y * v) + phase_rad).cos() * gain;
+    let c = libm::cos(2.0 * PI * (cycles_x * u + cycles_y * v) + phase_rad) * gain;
     (2.0 * PI * cycles_x * c, 2.0 * PI * cycles_y * c)
 }
 

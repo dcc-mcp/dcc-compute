@@ -36,6 +36,16 @@ operation contracts. Import, rebake and save remain host actions.
   and declares fallback `normal_map_only`. Keep the editable recipe/revision separate from
   the baked payload digest.
 
+## Portable wave samples
+
+The wave, its analytic slopes and the sinc filter share the workspace's
+pinned software sine and cosine. The [two-center fixture](../examples/texture/evaluate-field.json)
+samples 10 cycles over a one-metre domain with 0.125 m footprints.
+Both ideal averages are `2/(5π)`. Their slopes along U are +8 and −8.
+The regression checks these physical values and the digest of the
+actual samples. No result is rounded to match another backend.
+Use the installed library digest when caching a bake.
+
 ## Original Presets
 
 - `stone_joint_v1`: cellular mortar joints + multi-octave micro-relief; omits `metallic` and
