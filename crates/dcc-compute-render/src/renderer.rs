@@ -284,7 +284,7 @@ pub fn capabilities() -> RenderCapabilities {
         schema_version: SCHEMA_VERSION,
         contract_validation: true,
         scene_linear_memory_model: true,
-        cpu_path_tracer: false,
+        cpu_path_tracer: true,
         gpu_backend: false,
         bsdf_hair: false,
         bsdf_volume: false,
@@ -808,7 +808,7 @@ mod tests {
         let caps = capabilities();
         assert!(caps.contract_validation);
         assert!(caps.scene_linear_memory_model);
-        assert!(!caps.cpu_path_tracer);
+        assert!(caps.cpu_path_tracer);
         assert!(!caps.gpu_backend);
         assert!(!caps.bsdf_hair);
         assert!(!caps.bsdf_volume);
