@@ -42,6 +42,7 @@ CAPABILITY_CONTRACT: Dict[str, Any] = {
         "texture_sha256_provenance",
         "single_rigid_skeleton_lbs_contract",
         "non_mutating_result_sublayer",
+        "nonzero_lod_topology_reauthoring",
         "relative_sublayer_paths",
         "relative_texture_asset_paths",
         "usd_preview_surface_texture_binding",
@@ -62,13 +63,14 @@ CAPABILITY_CONTRACT: Dict[str, Any] = {
         "attribute_mesh_gt_512_vertices_or_faces",
         "missing_or_invalid_units",
         "degenerate_uv_triangles",
-        "nonzero_lod_topology_reauthoring",
+        "unresolved_remap_entries",
         "skin_weight_reauthoring",
         "absolute_or_escaped_dependencies",
     ],
     "writer_limitations": {
-        "result_layer_mode": "points_only_override",
-        "nonzero_lod_topology_reauthoring": False,
+        "result_layer_mode": "points_only_override_or_nonzero_lod_reauthor",
+        "result_layer_modes": ["points_only_override", "nonzero_lod_reauthor"],
+        "nonzero_lod_topology_reauthoring": True,
         "skin_weight_reauthoring": False,
     },
     "fbx_status": "evaluated_not_integrated_pending_redistributable_reader",
@@ -512,6 +514,263 @@ def write_usd_asset(
     return result
 
 
+def _is_finite_vec(vec: Any, length: int) -> bool:
+    if not isinstance(vec, (list, tuple)) or len(vec) != length:
+        return False
+    return all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v)) for v in vec)
+
+
+def _validate_lod_report(
+    source_stage: Any,
+    source_mesh_prim: Any,
+    result_report: Dict[str, Any],
+    after_faces: int,
+    UsdGeom: Any,
+    UsdShade: Any,
+) -> Dict[str, Any]:
+    """Validate a nonzero LOD decimate report before authoring a USD result layer."""
+    refusals = _check_refused_features(source_stage)
+    if refusals:
+        raise AssetIoError("Refused unsupported source USD semantics: {}".format(", ".join(refusals)))
+
+    obj = result_report.get("object")
+    if not isinstance(obj, dict):
+        raise AssetIoError("Non-zero LOD report is missing `object`.")
+    obj_id = obj.get("id")
+    if obj_id != source_mesh_prim.GetName():
+        raise AssetIoError(
+            "Non-zero LOD mesh id {!r} does not match source mesh prim {!r}.".format(
+                obj_id, source_mesh_prim.GetName()
+            )
+        )
+
+    attributes = result_report.get("attributes")
+    if not isinstance(attributes, dict):
+        raise AssetIoError(
+            "Non-zero LOD reauthoring requires `attributes.fields.surface`; refusing to drop source attributes."
+        )
+    fields = attributes.get("fields")
+    if not isinstance(fields, dict):
+        raise AssetIoError("Non-zero LOD report is missing `attributes.fields`.")
+    if fields.get("skin") is not None:
+        raise AssetIoError(
+            "Non-zero LOD skin weight reauthoring is not supported; refusing to silently drop skin data."
+        )
+    if fields.get("morphs"):
+        raise AssetIoError(
+            "Non-zero LOD morph target reauthoring is not supported; refusing to silently drop morph data."
+        )
+    surface = fields.get("surface")
+    if not isinstance(surface, dict):
+        raise AssetIoError(
+            "Non-zero LOD reauthoring requires `attributes.fields.surface`; refusing to drop UVs/normals/tangents."
+        )
+
+    vertices = obj.get("vertices")
+    faces = obj.get("faces")
+    if not isinstance(vertices, list) or not vertices:
+        raise AssetIoError("Non-zero LOD report has empty or invalid `object.vertices`.")
+    if not isinstance(faces, list) or not faces:
+        raise AssetIoError("Non-zero LOD report has empty or invalid `object.faces`.")
+    if len(faces) != after_faces:
+        raise AssetIoError(
+            "Non-zero LOD face count mismatch: after.faces={} vs len(object.faces)={}.".format(
+                after_faces, len(faces)
+            )
+        )
+
+    vertex_ids: List[str] = []
+    vertex_id_set: set = set()
+    points: List[Tuple[float, float, float]] = []
+    for v_idx, v in enumerate(vertices):
+        if not isinstance(v, dict) or not isinstance(v.get("id"), str) or not v["id"]:
+            raise AssetIoError("Vertex {} is missing a valid string id.".format(v_idx))
+        vid = v["id"]
+        if vid in vertex_id_set:
+            raise AssetIoError("Duplicate output vertex id {!r}.".format(vid))
+        pos = v.get("position")
+        if not _is_finite_vec(pos, 3):
+            raise AssetIoError("Vertex {!r} has non-finite or invalid position.".format(vid))
+        vertex_ids.append(vid)
+        vertex_id_set.add(vid)
+        points.append((float(pos[0]), float(pos[1]), float(pos[2])))
+
+    face_ids: List[str] = []
+    face_id_set: set = set()
+    face_indices: List[int] = []
+    n_verts = len(vertices)
+    for f_idx, f in enumerate(faces):
+        if not isinstance(f, dict) or not isinstance(f.get("id"), str) or not f["id"]:
+            raise AssetIoError("Face {} is missing a valid string id.".format(f_idx))
+        fid = f["id"]
+        if fid in face_id_set:
+            raise AssetIoError("Duplicate output face id {!r}.".format(fid))
+        tri = f.get("vertices")
+        if not isinstance(tri, list) or len(tri) != 3:
+            raise AssetIoError("Face {!r} must have exactly 3 vertex indices.".format(fid))
+        for idx in tri:
+            if not isinstance(idx, int) or isinstance(idx, bool) or not (0 <= idx < n_verts):
+                raise AssetIoError("Face {!r} has out-of-range vertex index {!r}.".format(fid, idx))
+        face_ids.append(fid)
+        face_id_set.add(fid)
+        face_indices.extend(tri)
+
+    vertex_map = result_report.get("vertex_map")
+    if vertex_map is not None:
+        if not isinstance(vertex_map, dict):
+            raise AssetIoError("Invalid `vertex_map`: expected mapping.")
+        for src_vid, dst_vid in vertex_map.items():
+            if not isinstance(dst_vid, str) or dst_vid not in vertex_id_set:
+                raise AssetIoError(
+                    "Unresolved vertex_map entry {!r} -> {!r}: target not in output vertices.".format(
+                        src_vid, dst_vid
+                    )
+                )
+
+    face_map = result_report.get("face_map")
+    if face_map is not None:
+        if not isinstance(face_map, dict):
+            raise AssetIoError("Invalid `face_map`: expected mapping.")
+        for src_fid, dst_fid in face_map.items():
+            if dst_fid is not None and (not isinstance(dst_fid, str) or dst_fid not in face_id_set):
+                raise AssetIoError(
+                    "Unresolved face_map entry {!r} -> {!r}: target not in output faces.".format(
+                        src_fid, dst_fid
+                    )
+                )
+
+    face_materials = result_report.get("face_materials")
+    if not isinstance(face_materials, dict):
+        raise AssetIoError("Non-zero LOD report is missing `face_materials`.")
+
+    source_mesh = UsdGeom.Mesh(source_mesh_prim)
+    source_subsets: Dict[str, Any] = {}
+    for subset in UsdGeom.Subset.GetGeomSubsets(source_mesh, UsdGeom.Tokens.face, "materialBind"):
+        mat_id = subset.GetPrim().GetName()
+        binding = UsdShade.MaterialBindingAPI(subset.GetPrim()).ComputeBoundMaterial()[0]
+        if binding:
+            custom_id = binding.GetPrim().GetCustomDataByKey("dcc_compute:material_id")
+            if custom_id:
+                mat_id = str(custom_id)
+        source_subsets[mat_id] = subset
+
+    by_material: Dict[str, List[int]] = {mat_id: [] for mat_id in source_subsets}
+    for f_idx, fid in enumerate(face_ids):
+        if fid not in face_materials:
+            raise AssetIoError("Unresolved material mapping: output face {!r} missing from `face_materials`.".format(fid))
+        mat_id = face_materials[fid]
+        if mat_id not in source_subsets:
+            raise AssetIoError(
+                "Unresolved material {!r} on output face {!r}: no matching `materialBind` subset on source stage.".format(
+                    mat_id, fid
+                )
+            )
+        by_material[mat_id].append(f_idx)
+
+    sets = surface.get("sets")
+    if not isinstance(sets, list) or not (1 <= len(sets) <= MAX_UV_SETS):
+        raise AssetIoError("Expected 1..{} UV sets in `attributes.fields.surface.sets`.".format(MAX_UV_SETS))
+    set_names: List[str] = []
+    for uv_set in sets:
+        if not isinstance(uv_set, dict) or not isinstance(uv_set.get("name"), str) or not uv_set["name"]:
+            raise AssetIoError("UV set entry is missing a valid string name.")
+        size_px = uv_set.get("size_px")
+        if not isinstance(size_px, list) or len(size_px) != 2:
+            raise AssetIoError("UV set {!r} has invalid `size_px`.".format(uv_set["name"]))
+        set_names.append(uv_set["name"])
+
+    source_primvars = UsdGeom.PrimvarsAPI(source_mesh)
+    source_uv_names = {
+        pv.GetPrimvarName()
+        for pv in source_primvars.GetPrimvars()
+        if str(pv.GetTypeName()) == "texCoord2f[]"
+    }
+    missing_source_uvs = sorted(source_uv_names - set(set_names))
+    if missing_source_uvs:
+        raise AssetIoError(
+            "Non-zero LOD output omits source UV sets: {}; refusing to silently drop UV primvars.".format(
+                ", ".join(missing_source_uvs)
+            )
+        )
+    uv_sharing_mode: Dict[str, str] = {}
+    for set_name in set_names:
+        src_pv = source_primvars.GetPrimvar(set_name)
+        mode = "shared"
+        if src_pv and src_pv.GetAttr():
+            custom_mode = src_pv.GetAttr().GetCustomDataByKey("dcc_compute:sharing_mode")
+            if custom_mode:
+                mode = str(custom_mode)
+        uv_sharing_mode[set_name] = mode
+
+    surface_faces = surface.get("faces")
+    if not isinstance(surface_faces, dict):
+        raise AssetIoError("Non-zero LOD `attributes.fields.surface.faces` must be a mapping.")
+
+    uv_corners: List[List[Tuple[float, float]]] = [[] for _ in sets]
+    raw_normals: List[Tuple[float, float, float]] = []
+    raw_tangents: List[Tuple[float, float, float, float]] = []
+    face_charts: Dict[str, Any] = {}
+    for fid in face_ids:
+        if fid not in surface_faces:
+            raise AssetIoError("Unresolved surface mapping: output face {!r} missing from `surface.faces`.".format(fid))
+        entry = surface_faces[fid]
+        corners = entry.get("corners") if isinstance(entry, dict) else None
+        if not isinstance(corners, list) or len(corners) != 3:
+            raise AssetIoError("Surface face {!r} must have exactly 3 corners.".format(fid))
+        face_charts[fid] = entry.get("charts", ["default_{}".format(s) for s in range(len(sets))])
+        for c_idx, corner in enumerate(corners):
+            if not isinstance(corner, dict):
+                raise AssetIoError("Surface face {!r} corner {} is invalid.".format(fid, c_idx))
+            uvs = corner.get("uv")
+            if not isinstance(uvs, list) or len(uvs) != len(sets):
+                raise AssetIoError("Surface face {!r} corner {} UV set count mismatch.".format(fid, c_idx))
+            for s_idx, uv in enumerate(uvs):
+                if not _is_finite_vec(uv, 2):
+                    raise AssetIoError(
+                        "Surface face {!r} corner {} UV set {!r} has non-finite coordinate.".format(
+                            fid, c_idx, set_names[s_idx]
+                        )
+                    )
+                uv_corners[s_idx].append((float(uv[0]), float(uv[1])))
+            normal = corner.get("normal")
+            if not _is_finite_vec(normal, 3):
+                raise AssetIoError("Surface face {!r} corner {} has invalid normal.".format(fid, c_idx))
+            unit_n = _unit_vec([float(normal[0]), float(normal[1]), float(normal[2])])
+            raw_normals.append((unit_n[0], unit_n[1], unit_n[2]))
+            tangent = corner.get("tangent")
+            if not _is_finite_vec(tangent, 4):
+                raise AssetIoError("Surface face {!r} corner {} has invalid tangent.".format(fid, c_idx))
+            ortho_t = _orthogonal_tangent(
+                unit_n,
+                [float(tangent[0]), float(tangent[1]), float(tangent[2])],
+                float(tangent[3]),
+            )
+            raw_tangents.append((ortho_t[0], ortho_t[1], ortho_t[2], ortho_t[3]))
+
+    return {
+        "obj_id": obj_id,
+        "vertex_ids": vertex_ids,
+        "face_ids": face_ids,
+        "points": points,
+        "face_indices": face_indices,
+        "vertex_map": vertex_map,
+        "face_map": face_map,
+        "sets": sets,
+        "uv_sharing_mode": uv_sharing_mode,
+        "uv_corners": uv_corners,
+        "raw_normals": raw_normals,
+        "raw_tangents": raw_tangents,
+        "face_charts": face_charts,
+        "surface_limits": {
+            "max_density_change": surface.get("max_density_change", 0.025),
+            "max_normal_deg": surface.get("max_normal_deg", 5.0),
+            "texel_weight_m": surface.get("texel_weight_m", 0.0001),
+        },
+        "source_subsets": source_subsets,
+        "by_material": by_material,
+    }
+
+
 def write_usd_result_layer(
     source_path: Path,
     result_report: Dict[str, Any],
@@ -519,11 +778,16 @@ def write_usd_result_layer(
 ) -> Dict[str, Any]:
     """Write a non-mutating USD result layer with a relative sublayer path.
 
-    The source layer file hash is checked before and after authoring. Only
-    identity/points-only overrides are supported by this writer; topology
-    changes (non-zero LOD reduction) are explicitly refused rather than masked.
+    The source layer file hash is checked before and after authoring.
+    - Identity/points-only reports (`after.faces == source_faces` and no collapses)
+      use `points_only_override`.
+    - Non-zero LOD reports with validated `attributes.fields.surface` reauthor
+      output topology, positions, indexed per-corner UV sets, corner normals,
+      corner tangents, and `materialBind` subsets using `nonzero_lod_reauthor`.
+    Unresolved remap entries, missing surface attributes, skin weights, and
+    morph targets are explicitly refused rather than silently dropped.
     """
-    Gf, Sdf, Usd, UsdGeom, _ = _require_pxr()
+    Gf, Sdf, Usd, UsdGeom, UsdShade = _require_pxr()
 
     source_path = Path(source_path).resolve()
     output_layer_path = Path(output_layer_path).resolve()
@@ -538,12 +802,17 @@ def write_usd_result_layer(
     obj = result_report["object"]
     after_faces = int(result_report.get("after", {}).get("faces", len(obj.get("faces", []))))
     collapses = list(result_report.get("collapses", []) or [])
-    if after_faces != len(source_counts) or collapses:
-        raise AssetIoError(
-            "Current result-layer writer supports identity/points-only overrides only; "
-            "non-zero LOD topology reauthoring ({} -> {} faces, {} collapses) is not supported.".format(
-                len(source_counts), after_faces, len(collapses)
-            )
+    is_nonzero_lod = after_faces != len(source_counts) or bool(collapses)
+
+    validated_lod: Optional[Dict[str, Any]] = None
+    if is_nonzero_lod:
+        validated_lod = _validate_lod_report(
+            source_stage,
+            source_mesh_prim,
+            result_report,
+            after_faces,
+            UsdGeom,
+            UsdShade,
         )
 
     output_layer_path.parent.mkdir(parents=True, exist_ok=True)
@@ -562,28 +831,103 @@ def write_usd_result_layer(
         stage.SetDefaultPrim(stage.GetPrimAtPath(default_prim.GetPath()))
     stage.SetEditTarget(Usd.EditTarget(root_layer))
 
-    mesh_prim = stage.OverridePrim("/World/{}".format(obj["id"]))
+    mesh_prim = stage.OverridePrim(str(source_mesh_prim.GetPath()))
     usd_mesh = UsdGeom.Mesh(mesh_prim)
-    usd_mesh.GetPointsAttr().Set([Gf.Vec3f(*v["position"]) for v in obj["vertices"]])
-    mesh_prim.SetCustomDataByKey("dcc_compute:stop_reason", result_report.get("stop_reason", "unknown"))
-    mesh_prim.SetCustomDataByKey("dcc_compute:after_faces", after_faces)
-    mesh_prim.SetCustomDataByKey("dcc_compute:writer_mode", "points_only_override")
-    mesh_prim.SetCustomDataByKey("dcc_compute:source_sublayer_rel", rel_sublayer)
+    stop_reason = str(result_report.get("stop_reason", "unknown"))
+
+    if not is_nonzero_lod:
+        writer_mode = "points_only_override"
+        usd_mesh.GetPointsAttr().Set([Gf.Vec3f(*v["position"]) for v in obj["vertices"]])
+        mesh_prim.SetCustomDataByKey("dcc_compute:stop_reason", stop_reason)
+        mesh_prim.SetCustomDataByKey("dcc_compute:after_faces", after_faces)
+        mesh_prim.SetCustomDataByKey("dcc_compute:writer_mode", writer_mode)
+        mesh_prim.SetCustomDataByKey("dcc_compute:source_sublayer_rel", rel_sublayer)
+    else:
+        assert validated_lod is not None
+        writer_mode = "nonzero_lod_reauthor"
+        source_revision = str(source_mesh_prim.GetCustomDataByKey("dcc_compute:revision") or "unknown")
+        output_revision = str(result_report.get("revision") or source_revision)
+        sampled_dev = result_report.get("sampled_deviation", {})
+        max_dev_m = sampled_dev.get("max_m") if isinstance(sampled_dev, dict) else None
+
+        usd_mesh.GetPointsAttr().Set([Gf.Vec3f(*p) for p in validated_lod["points"]])
+        usd_mesh.GetFaceVertexCountsAttr().Set([3] * after_faces)
+        usd_mesh.GetFaceVertexIndicesAttr().Set(validated_lod["face_indices"])
+
+        primvars = UsdGeom.PrimvarsAPI(usd_mesh)
+        for set_idx, uv_set in enumerate(validated_lod["sets"]):
+            set_name = uv_set["name"]
+            force_split = validated_lod["uv_sharing_mode"].get(set_name) == "split_coincident"
+            uv_table, uv_indices = _dedup_table(validated_lod["uv_corners"][set_idx], force_split=force_split)
+            pv = primvars.CreatePrimvar(set_name, Sdf.ValueTypeNames.TexCoord2fArray, UsdGeom.Tokens.faceVarying)
+            pv.Set([Gf.Vec2f(u, v) for u, v in uv_table])
+            pv.SetIndices(uv_indices)
+            pv.GetAttr().SetCustomDataByKey("dcc_compute:size_px", json.dumps(list(uv_set["size_px"])))
+            pv.GetAttr().SetCustomDataByKey(
+                "dcc_compute:sharing_mode",
+                "split_coincident" if force_split else "shared",
+            )
+
+        n_table, n_indices = _dedup_table(validated_lod["raw_normals"], force_split=False)
+        npv = primvars.CreatePrimvar("normals", Sdf.ValueTypeNames.Normal3fArray, UsdGeom.Tokens.faceVarying)
+        npv.Set([Gf.Vec3f(*n) for n in n_table])
+        npv.SetIndices(n_indices)
+
+        t_table, t_indices = _dedup_table(validated_lod["raw_tangents"], force_split=False)
+        tpv = primvars.CreatePrimvar("tangents", Sdf.ValueTypeNames.Float4Array, UsdGeom.Tokens.faceVarying)
+        tpv.Set([Gf.Vec4f(*t) for t in t_table])
+        tpv.SetIndices(t_indices)
+
+        for mat_id, src_subset in sorted(validated_lod["source_subsets"].items()):
+            subset_prim = stage.OverridePrim(str(src_subset.GetPath()))
+            subset = UsdGeom.Subset(subset_prim)
+            subset.GetIndicesAttr().Set(validated_lod["by_material"].get(mat_id, []))
+
+        mesh_prim.SetCustomDataByKey("dcc_compute:writer_mode", writer_mode)
+        mesh_prim.SetCustomDataByKey("dcc_compute:revision", output_revision)
+        mesh_prim.SetCustomDataByKey("dcc_compute:source_revision", source_revision)
+        mesh_prim.SetCustomDataByKey("dcc_compute:source_sha256", source_sha_before)
+        mesh_prim.SetCustomDataByKey("dcc_compute:source_sublayer_rel", rel_sublayer)
+        mesh_prim.SetCustomDataByKey("dcc_compute:stop_reason", stop_reason)
+        mesh_prim.SetCustomDataByKey("dcc_compute:before_faces", len(source_counts))
+        mesh_prim.SetCustomDataByKey("dcc_compute:after_faces", after_faces)
+        mesh_prim.SetCustomDataByKey("dcc_compute:collapse_count", len(collapses))
+        mesh_prim.SetCustomDataByKey("dcc_compute:vertex_ids", json.dumps(validated_lod["vertex_ids"]))
+        mesh_prim.SetCustomDataByKey("dcc_compute:face_ids", json.dumps(validated_lod["face_ids"]))
+        if validated_lod["vertex_map"] is not None:
+            mesh_prim.SetCustomDataByKey("dcc_compute:vertex_map", json.dumps(validated_lod["vertex_map"]))
+        if validated_lod["face_map"] is not None:
+            mesh_prim.SetCustomDataByKey("dcc_compute:face_map", json.dumps(validated_lod["face_map"]))
+        mesh_prim.SetCustomDataByKey("dcc_compute:uv_sets", json.dumps(validated_lod["sets"]))
+        mesh_prim.SetCustomDataByKey("dcc_compute:face_charts", json.dumps(validated_lod["face_charts"]))
+        mesh_prim.SetCustomDataByKey("dcc_compute:surface_limits", json.dumps(validated_lod["surface_limits"]))
+        if isinstance(max_dev_m, (int, float)) and not isinstance(max_dev_m, bool) and math.isfinite(float(max_dev_m)):
+            mesh_prim.SetCustomDataByKey("dcc_compute:sampled_deviation_max_m", float(max_dev_m))
+
     root_layer.Save()
 
     source_sha_after = file_sha256(source_path)
     if source_sha_before != source_sha_after:
         raise AssetIoError("Source USD asset was unexpectedly mutated during result layer write.")
 
-    return {
+    result: Dict[str, Any] = {
         "path": str(output_layer_path),
         "bytes": output_layer_path.stat().st_size,
         "sha256": file_sha256(output_layer_path),
         "source_sublayer_path": rel_sublayer,
-        "writer_mode": "points_only_override",
+        "writer_mode": writer_mode,
         "source_unchanged": True,
         "source_sha256": source_sha_after,
+        "before_faces": len(source_counts),
+        "after_faces": after_faces,
+        "collapse_count": len(collapses),
     }
+    if validated_lod is not None:
+        result["material_face_counts"] = {
+            mat_id: len(indices) for mat_id, indices in sorted(validated_lod["by_material"].items())
+        }
+        result["uv_sets"] = [s["name"] for s in validated_lod["sets"]]
+    return result
 
 
 def _collect_expected_texture_digests(stage: Any, UsdShade: Any) -> Dict[str, str]:
