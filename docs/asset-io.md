@@ -180,6 +180,59 @@ MayaUSD `0.34.5`:
 | `asymmetric_heldout` | 24 → 12 (10) | 0.002818 m | PASS (`10/10` corners, `UVMap` 20→10, `Lightmap` 72→36, `mat_a`/`mat_b` 6/6, source unchanged) | PASS (12 faces, `.blend` save/reopen, `max_dp=0`, `max_du=0`, `max_dn=4.87e-5`, exact PNG SHA-256) | PASS (12 faces, `.ma` save/reopen, `Lightmap`/`UVMap`, `AlbedoTexture -> Surface.diffuseColor`, exact PNG SHA-256) |
 | Refusal negatives (8 cases) | N/A | N/A | PASS (missing surface, skin, morphs, unresolved `vertex_map`/`face_map`, unknown material, missing surface face, omitted UV set) | N/A | N/A |
 
+## Slice 4: Editable Skinned, Animated & Morphed USD LOD Result Layers
+
+The opt-in [`examples/interop/usd_skel_io.py`](../examples/interop/usd_skel_io.py)
+adapter extends OpenUSD result-layer authoring to rigged, animated, and morph-target
+meshes while keeping [`examples/interop/usd_asset_io.py`](../examples/interop/usd_asset_io.py)
+strictly fail-closed for static-only callers (preserving all existing Slice 1–3
+refusal tests and static UV/material behavior).
+
+- **Reuses existing typed contracts:** adapts `UsdSkel.Skeleton`,
+  `UsdSkel.Animation`, `UsdSkel.BindingAPI`, and `UsdSkel.BlendShape` directly
+  into `dcc-compute-mesh::decimate` (`surface::Surface`, `skin::Skin`, and
+  `morph::Morph`) with no Rust kernel or ABI changes.
+- **Float32 quaternion precision guard:** `UsdSkel.Animation` stores rotations as
+  float32 `Gf.Quatf`; on readback, the adapter validates unit scale/quaternion
+  within `1e-5` (still refusing non-rigid transforms) and re-normalizes the
+  rotation in float64 to satisfy the solver's strict `1e-8` rigid check.
+- **Editable result sublayers:** `write_rigged_usd_result_layer` writes
+  non-mutating relative sublayers (`rigged_points_only_override` or
+  `rigged_nonzero_lod_reauthor`) reauthoring topology, named UVs, normals,
+  tangents, `materialBind` subsets, normalized vertex-interpolated skin weights
+  (`skel:jointIndices` / `skel:jointWeights`), and remapped `UsdSkel.BlendShape`
+  `offsets` / `normalOffsets` while inheriting immutable `Skeleton` and
+  `Animation` prims from the source layer.
+- **Fail-closed refusals:** explicitly refuses missing `skin`, missing `morphs`,
+  reordered/non-parent-first joints, unnormalized skin weights, and unresolved
+  `vertex_map` / `face_map` entries.
+
+Run [`examples/interop/check_usd_rig_lod.py`](../examples/interop/check_usd_rig_lod.py)
+to verify source vs no-reduction vs nonzero-reduction round trips, held-out pose
+and morph error budgets, relocation integrity, and editable native host edits:
+
+```sh
+cargo build --release --locked -p dcc-compute-cli
+python examples/interop/check_usd_rig_lod.py target/release/dcc-compute.exe --blender <blender-exe> --maya-py <mayapy-exe>
+```
+
+### Measured Slice-4 Results
+
+Measured on Windows x64 with `usd-core`, Blender `5.2.3 LTS`, and Maya `2026` /
+MayaUSD `0.34.5` on the synthetic 2-joint (`root` → `root/tip`), 2-UV, 2-material,
+1-morph (`bend_bulge`) strip (`24` → `16` faces, `21` → `14` vertices, `7` collapses,
+`stop_reason = "target_reached"`):
+
+| Check / Metric | Result | Notes |
+| --- | --- | --- |
+| Source / identity / reduced audit | PASS | Identical joint order `["root", "tip"]`, `max_bind_round_trip_error = 0.0`, `max_weight_sum_error <= 2.24e-8`, time codes `[0, 12, 24]` (24 fps), morph `bend_bulge` weights `[0.0, 1.0, 0.5]` |
+| Identity (`rigged_points_only_override`) | PASS | `24 → 24` faces, `0.0 m` error across all poses (incl. held-out) & morph states (`0.0 / 0.5 / 1.0`); source SHA-256 unchanged |
+| Nonzero LOD (`rigged_nonzero_lod_reauthor`) | PASS | `24 → 16` faces (`mat_a: 9`, `mat_b: 7`); `write_source = 168.825 ms`, `decode = 2.859 ms`, `solve = 380.010 ms`, `write_result = 8.699 ms`; ABI payload `15,772 / 14,395` bytes; source SHA-256 unchanged |
+| Held-out pose & morph error budget (`0.05 m`) | PASS | Solver held-out pose max `0.029154 m`, morph max `0.007460 m`; independent USD held-out + full morph max `0.030620 m` (mean `0.005224 m`) |
+| Relocation & negatives (5 cases) | PASS | Producer deleted, 2 layers / 2 resolved assets / 0 mismatches; refused missing skin, missing morph, reordered joints, unnormalized weights, unresolved `vertex_map` |
+| Blender `5.2.3 LTS` (editable save/reopen) | PASS | `16` faces / `14` verts, armature `["root", "tip"]`, armature modifier (no mesh cache), 9 blended verts (`max_weight_sum_error = 2.24e-8`), shape key `bend_bulge` (`max_delta = 0.04 m`), armature & shape key actions imported, bone rotation & shape key edits persisted in `.blend` (92,081 bytes), exact PNG SHA-256 |
+| Maya `2026` / MayaUSD `0.34.5` (editable save/reopen) | PASS | `16` faces / `14` verts, joints `["Skeleton", "root", "tip"]` (27 keys each), `skinCluster` (9 blended verts, `max_weight_sum_error = 2.24e-8`), `blendShape` target `bend_bulge` (3 anim keys on import), joint rotation & blendShape edits persisted in `.ma` (32,772 bytes), exact PNG SHA-256 |
+
 ## FBX Reader License Evaluation
 
 FBX is evaluated separately from USD and is **not integrated** in slice 1.
