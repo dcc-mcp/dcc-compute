@@ -6,8 +6,15 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+default = []
+gpu-wgpu = ["dep:bytemuck", "dep:pollster", "dep:wgpu"]
+
 [dependencies]
 serde.workspace = true
+bytemuck = { version = "=1.23.2", features = ["derive"], optional = true }
+pollster = { version = "=0.4.0", optional = true }
+wgpu = { version = "=24.0.5", optional = true }
 
 [dev-dependencies]
 serde_json.workspace = true

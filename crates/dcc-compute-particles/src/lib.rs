@@ -2,7 +2,13 @@
 //! Positions and radii use f64 metres. Original particle IDs are preserved.
 pub mod checkpoint;
 pub mod dynamics;
+pub mod gpu;
 pub mod sph;
+
+pub use gpu::{
+    inspect_neighbors_gpu, probe_gpu_capability, GpuBackendError, GpuCapability,
+    GpuNeighborReceipt, GpuNeighborReport,
+};
 
 use serde::{Deserialize, Serialize};
 use std::mem::size_of;
@@ -306,10 +312,10 @@ pub fn inspect_neighbors(r: NeighborRequest) -> Result<NeighborReport, String> {
     {
         return Err("schema 1, world coordinates in meters, and nonempty revision required".into());
     }
-    if r.backend != ComputeBackend::Cpu {
-        return Err(
-            "gpu_wgpu backend is unavailable in this build; refusing silent CPU fallback".into(),
-        );
+    if r.backend == ComputeBackend::GpuWgpu {
+        return inspect_neighbors_gpu(r)
+            .map(|out| out.report)
+            .map_err(|e| e.to_string());
     }
     if r.precision != PrecisionMode::F64 {
         return Err(
