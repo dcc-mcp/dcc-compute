@@ -1,5 +1,6 @@
 //! Diagnostics over decoded scene-linear data. No image IO or display transforms.
 pub mod camera_track;
+pub mod path_tracer;
 pub mod renderer;
 pub mod temporal;
 use serde::{Deserialize, Serialize};
