@@ -331,3 +331,40 @@ fn explicit_backend_precision_receipts_and_no_silent_gpu_fallback() {
     overflow.coordinate_frame_origin_m = [-1e308, 0., 0.];
     assert!(inspect_neighbors(overflow).is_err());
 }
+
+#[test]
+fn non_dyadic_origin_preserves_original_distance_boundary() {
+    let radius_m = 0.015625;
+    let particles = vec![p(1, 0.0, 0.0, 0.0), p(2, 0.015625000000000003, 0.0, 0.0)];
+
+    // Verify the test case truly exhibits the rebase rounding trap if distances used rebased coords.
+    let origin = [0.1, 0.0, 0.0];
+    let rebased_d = ((particles[0].position_m[0] - origin[0])
+        - (particles[1].position_m[0] - origin[0]))
+        / radius_m;
+    assert_eq!(rebased_d * rebased_d, 1.0);
+
+    let orig_d = (particles[0].position_m[0] - particles[1].position_m[0]) / radius_m;
+    assert!(orig_d * orig_d > 1.0);
+
+    for test_origin in [[0.0, 0.0, 0.0], origin] {
+        let report = inspect_neighbors(NeighborRequest {
+            schema_version: 1,
+            coordinate_space: "world".into(),
+            unit: "meters".into(),
+            revision: "non-dyadic-origin".into(),
+            radius_m,
+            particles: particles.clone(),
+            query_ids: vec![1, 2],
+            max_output_neighbors: 10,
+            backend: ComputeBackend::Cpu,
+            precision: PrecisionMode::F64,
+            coordinate_frame_origin_m: test_origin,
+        })
+        .unwrap();
+        assert_eq!(report.coordinate_frame_origin_m, test_origin);
+        assert_eq!(report.directed_neighbors, 0);
+        assert!(report.rows[0].neighbor_ids.is_empty());
+        assert!(report.rows[1].neighbor_ids.is_empty());
+    }
+}

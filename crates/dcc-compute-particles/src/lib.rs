@@ -25,6 +25,7 @@ struct Cell {
 /// Occupied cells only, sorted lexicographically. No dense world-sized grid or stored neighbors.
 pub struct NeighborIndex<'a> {
     particles: &'a [Particle],
+    origin_m: [f64; 3],
     radius_m: f64,
     width_m: f64,
     cells: Vec<Cell>,
@@ -36,13 +37,28 @@ fn cell_of(p: [f64; 3], width: f64) -> Coord {
     p.map(|x| (x / width).floor() as i32)
 }
 
+fn rebase(p: [f64; 3], origin: [f64; 3]) -> [f64; 3] {
+    std::array::from_fn(|axis| p[axis] - origin[axis])
+}
+
 impl<'a> NeighborIndex<'a> {
     /// The grid cell is slightly wider than the query radius solely to guard candidate
     /// selection against f64 cell-boundary rounding. The final distance test is unchanged.
     /// Reject coordinates beyond +/-2^30 cell widths; translate to a local origin if needed.
     pub fn new(particles: &'a [Particle], radius_m: f64) -> Result<Self, String> {
+        Self::with_origin(particles, radius_m, [0.0; 3])
+    }
+
+    fn with_origin(
+        particles: &'a [Particle],
+        radius_m: f64,
+        origin_m: [f64; 3],
+    ) -> Result<Self, String> {
         if particles.is_empty() || particles.len() > u32::MAX as usize {
             return Err("particle count must be in 1..=u32::MAX".into());
+        }
+        if origin_m.iter().any(|x| !x.is_finite()) {
+            return Err("coordinate_frame_origin_m must be finite".into());
         }
         if !radius_m.is_finite()
             || radius_m <= 0.0
@@ -55,15 +71,24 @@ impl<'a> NeighborIndex<'a> {
         let mut entries = Vec::with_capacity(particles.len());
         let mut by_id = Vec::with_capacity(particles.len());
         for (i, p) in particles.iter().enumerate() {
-            if p.position_m
+            if p.position_m.iter().any(|x| !x.is_finite()) {
+                return Err(
+                    "particle positions must be finite and within +/-2^30 cell widths".into(),
+                );
+            }
+            let local = rebase(p.position_m, origin_m);
+            if local.iter().any(|x| !x.is_finite()) {
+                return Err("rebased particle positions must be finite".into());
+            }
+            if local
                 .iter()
-                .any(|x| !x.is_finite() || (x / width_m).abs() > (1u64 << 30) as f64)
+                .any(|x| (x / width_m).abs() > (1u64 << 30) as f64)
             {
                 return Err(
                     "particle positions must be finite and within +/-2^30 cell widths".into(),
                 );
             }
-            entries.push((cell_of(p.position_m, width_m), i as u32));
+            entries.push((cell_of(local, width_m), i as u32));
             by_id.push((p.id, i as u32));
         }
         by_id.sort_unstable();
@@ -85,6 +110,7 @@ impl<'a> NeighborIndex<'a> {
         }
         Ok(Self {
             particles,
+            origin_m,
             radius_m,
             width_m,
             cells,
@@ -109,7 +135,7 @@ impl<'a> NeighborIndex<'a> {
     fn fill_row(&self, i: usize, out: &mut Vec<u32>) {
         out.clear();
         let p = self.particles[i].position_m;
-        let c = cell_of(p, self.width_m);
+        let c = cell_of(rebase(p, self.origin_m), self.width_m);
         for x in c[0] - 1..=c[0] + 1 {
             for y in c[1] - 1..=c[1] + 1 {
                 for z in c[2] - 1..=c[2] + 1 {
@@ -305,24 +331,7 @@ pub fn inspect_neighbors(r: NeighborRequest) -> Result<NeighborReport, String> {
         return Err("duplicate query id".into());
     }
     let origin = r.coordinate_frame_origin_m;
-    let rebased: Option<Vec<Particle>> = if origin != [0.0; 3] {
-        let mut out = Vec::with_capacity(r.particles.len());
-        for p in &r.particles {
-            let position_m = std::array::from_fn(|axis| p.position_m[axis] - origin[axis]);
-            if position_m.iter().any(|x| !x.is_finite()) {
-                return Err("rebased particle positions must be finite".into());
-            }
-            out.push(Particle {
-                id: p.id,
-                position_m,
-            });
-        }
-        Some(out)
-    } else {
-        None
-    };
-    let particles = rebased.as_deref().unwrap_or(&r.particles);
-    let index = NeighborIndex::new(particles, r.radius_m)?;
+    let index = NeighborIndex::with_origin(&r.particles, r.radius_m, origin)?;
     let mut rows = Vec::with_capacity(r.query_ids.len());
     let mut directed = 0usize;
     let mut scratch = Vec::new();
