@@ -132,9 +132,8 @@ mod wgpu_backend {
     use crate::{cell_of, rebase, NeighborRow};
     use bytemuck::{Pod, Zeroable};
     use std::mem::size_of;
-    use std::sync::mpsc;
+    use std::sync::{mpsc, Arc, Mutex};
     use std::time::Instant;
-    use wgpu::util::DeviceExt;
 
     const SHADER_SOURCE: &str = include_str!("neighbor_index.wgsl");
     const WORKGROUP_SIZE: u32 = 64;
@@ -215,11 +214,43 @@ mod wgpu_backend {
         }
     }
 
+    fn take_device_error(first_error: &Arc<Mutex<Option<String>>>) -> Result<(), GpuBackendError> {
+        let maybe_err = first_error
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(msg) = maybe_err {
+            return Err(GpuBackendError::ExecutionFailed(msg));
+        }
+        Ok(())
+    }
+
+    fn create_initialized_buffer(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        label: &str,
+        usage: wgpu::BufferUsages,
+        contents: &[u8],
+        first_error: &Arc<Mutex<Option<String>>>,
+    ) -> Result<wgpu::Buffer, GpuBackendError> {
+        let buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label),
+            size: contents.len() as u64,
+            usage: usage | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        take_device_error(first_error)?;
+        queue.write_buffer(&buf, 0, contents);
+        take_device_error(first_error)?;
+        Ok(buf)
+    }
+
     fn readback_u32_vec(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         src: &wgpu::Buffer,
         count: usize,
+        first_error: &Arc<Mutex<Option<String>>>,
     ) -> Result<Vec<u32>, GpuBackendError> {
         let byte_len = (count * size_of::<u32>()) as u64;
         let staging = device.create_buffer(&wgpu::BufferDescriptor {
@@ -228,6 +259,7 @@ mod wgpu_backend {
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        take_device_error(first_error)?;
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("neighbor-copy"),
         });
@@ -240,6 +272,7 @@ mod wgpu_backend {
             let _ = tx.send(res);
         });
         device.poll(wgpu::Maintain::Wait);
+        take_device_error(first_error)?;
         match rx.recv() {
             Ok(Ok(())) => {
                 let data = slice.get_mapped_range();
@@ -462,6 +495,13 @@ mod wgpu_backend {
                 limits.max_compute_workgroups_per_dimension
             )));
         }
+        const REQUIRED_STORAGE_BUFFERS: u32 = 7;
+        if limits.max_storage_buffers_per_shader_stage < REQUIRED_STORAGE_BUFFERS {
+            return Err(GpuBackendError::BudgetExceeded(format!(
+                "device supports {} storage buffers per shader stage; {REQUIRED_STORAGE_BUFFERS} required",
+                limits.max_storage_buffers_per_shader_stage
+            )));
+        }
 
         let (device, queue) = pollster::block_on(adapter.request_device(
             &wgpu::DeviceDescriptor {
@@ -473,6 +513,15 @@ mod wgpu_backend {
             None,
         ))
         .map_err(|e| GpuBackendError::ExecutionFailed(format!("request_device failed: {e}")))?;
+
+        let first_error: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+        let err_sink = Arc::clone(&first_error);
+        device.on_uncaptured_error(Box::new(move |err| {
+            let mut slot = err_sink.lock().unwrap_or_else(|e| e.into_inner());
+            if slot.is_none() {
+                *slot = Some(err.to_string());
+            }
+        }));
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("neighbor-index-wgsl"),
@@ -588,6 +637,7 @@ mod wgpu_backend {
             compilation_options: wgpu::PipelineCompilationOptions::default(),
             cache: None,
         });
+        take_device_error(&first_error)?;
 
         let upload_start = Instant::now();
         let params = GpuParams {
@@ -596,49 +646,69 @@ mod wgpu_backend {
             query_count: gpu_queries.len() as u32,
             _pad: 0,
         };
-        let params_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("neighbor-params"),
-            contents: bytemuck::bytes_of(&params),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
-        let particles_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("neighbor-particles"),
-            contents: bytemuck::cast_slice(&gpu_particles),
-            usage: wgpu::BufferUsages::STORAGE,
-        });
-        let cells_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("neighbor-cells"),
-            contents: bytemuck::cast_slice(&gpu_cells),
-            usage: wgpu::BufferUsages::STORAGE,
-        });
-        let order_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("neighbor-order"),
-            contents: bytemuck::cast_slice(&order),
-            usage: wgpu::BufferUsages::STORAGE,
-        });
-        let queries_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("neighbor-queries"),
-            contents: bytemuck::cast_slice(&gpu_queries),
-            usage: wgpu::BufferUsages::STORAGE,
-        });
+        let params_buf = create_initialized_buffer(
+            &device,
+            &queue,
+            "neighbor-params",
+            wgpu::BufferUsages::UNIFORM,
+            bytemuck::bytes_of(&params),
+            &first_error,
+        )?;
+        let particles_buf = create_initialized_buffer(
+            &device,
+            &queue,
+            "neighbor-particles",
+            wgpu::BufferUsages::STORAGE,
+            bytemuck::cast_slice(&gpu_particles),
+            &first_error,
+        )?;
+        let cells_buf = create_initialized_buffer(
+            &device,
+            &queue,
+            "neighbor-cells",
+            wgpu::BufferUsages::STORAGE,
+            bytemuck::cast_slice(&gpu_cells),
+            &first_error,
+        )?;
+        let order_buf = create_initialized_buffer(
+            &device,
+            &queue,
+            "neighbor-order",
+            wgpu::BufferUsages::STORAGE,
+            bytemuck::cast_slice(&order),
+            &first_error,
+        )?;
+        let queries_buf = create_initialized_buffer(
+            &device,
+            &queue,
+            "neighbor-queries",
+            wgpu::BufferUsages::STORAGE,
+            bytemuck::cast_slice(&gpu_queries),
+            &first_error,
+        )?;
         let counts_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("neighbor-counts"),
             size: counts_bytes,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
+        take_device_error(&first_error)?;
         let init_offsets = vec![0u32; gpu_queries.len() + 1];
-        let offsets_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("neighbor-offsets"),
-            contents: bytemuck::cast_slice(&init_offsets),
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-        });
+        let offsets_buf = create_initialized_buffer(
+            &device,
+            &queue,
+            "neighbor-offsets",
+            wgpu::BufferUsages::STORAGE,
+            bytemuck::cast_slice(&init_offsets),
+            &first_error,
+        )?;
         let placeholder_out_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("neighbor-out-placeholder"),
             size: size_of::<u32>() as u64,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
+        take_device_error(&first_error)?;
         let count_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("neighbor-count-bg"),
             layout: &bind_group_layout,
@@ -695,11 +765,18 @@ mod wgpu_backend {
             }
             queue.submit(Some(encoder.finish()));
             device.poll(wgpu::Maintain::Wait);
+            take_device_error(&first_error)?;
         }
         let mut dispatch_ms = dispatch_start.elapsed().as_secs_f64() * 1000.0;
 
         let read_start = Instant::now();
-        let counts = readback_u32_vec(&device, &queue, &counts_buf, gpu_queries.len())?;
+        let counts = readback_u32_vec(
+            &device,
+            &queue,
+            &counts_buf,
+            gpu_queries.len(),
+            &first_error,
+        )?;
         let mut readback_ms = read_start.elapsed().as_secs_f64() * 1000.0;
 
         let mut offsets = Vec::with_capacity(gpu_queries.len() + 1);
@@ -746,6 +823,7 @@ mod wgpu_backend {
                 usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
                 mapped_at_creation: false,
             });
+            take_device_error(&first_error)?;
             let write_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("neighbor-write-bg"),
                 layout: &bind_group_layout,
@@ -802,11 +880,18 @@ mod wgpu_backend {
                 }
                 queue.submit(Some(encoder.finish()));
                 device.poll(wgpu::Maintain::Wait);
+                take_device_error(&first_error)?;
             }
             dispatch_ms += disp2.elapsed().as_secs_f64() * 1000.0;
 
             let rd2 = Instant::now();
-            let ids = readback_u32_vec(&device, &queue, &out_buf, total_neighbors as usize)?;
+            let ids = readback_u32_vec(
+                &device,
+                &queue,
+                &out_buf,
+                total_neighbors as usize,
+                &first_error,
+            )?;
             readback_ms += rd2.elapsed().as_secs_f64() * 1000.0;
             ids
         };
@@ -843,7 +928,7 @@ mod wgpu_backend {
             revision: req.revision,
             coordinate_space: req.coordinate_space,
             unit: req.unit,
-            requested_backend: ComputeBackend::GpuWgpu,
+            requested_backend: req.backend,
             actual_backend: ComputeBackend::GpuWgpu,
             precision_mode: PrecisionMode::F32Rebased,
             coordinate_frame_origin_m: origin,
