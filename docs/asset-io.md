@@ -109,10 +109,12 @@ success:
   digests. Assets without an available digest are surfaced explicitly in
   `unverified_assets`. Duplicate destination texture filenames with distinct
   content digests are rejected by `write_usd_asset`.
-- **Strict writer limitations (no disguising):** `write_usd_result_layer`
-  explicitly refuses reports with topology changes (`after.faces !=
-  source_faces` or non-empty `collapses`). Non-zero LOD topology reauthoring
-  and skin weight reauthoring remain separate future slices.
+- **Strict writer limitations (no disguising):** For zero-reduction/identity
+  inputs (`after.faces == source_faces` and no collapses), `write_usd_result_layer`
+  uses `points_only_override`. Non-zero LOD reports are supported via
+  `nonzero_lod_reauthor` (see Slice 3 below), while skin weight reauthoring,
+  morph target reauthoring, missing surface attributes, and unresolved remap
+  entries remain explicitly refused.
 
 ### Measured Slice-2 Results
 
@@ -132,6 +134,51 @@ Measured on Windows x64 with `usd-core 26.11`, Blender `5.2.3 LTS`, and Maya
 | Negative: non-zero LOD topology change | Refused | `AssetIoError` before writing result layer |
 | Blender `5.2.3 LTS` (relocated tree) | PASS | Editable property saved/reopened (`.blend` 89,306 bytes); `Lightmap`/`UVMap`, `mat_a`/`mat_b`, 6/6 corner classes (custom `float4` tangents excluded); `mat_a` linked to 2×2 PNG under consumer root with exact SHA-256 |
 | Maya `2026` / MayaUSD `0.34.5` (relocated tree) | PASS | Editable property saved/reopened (`.ma` 13,689 bytes); 2 faces, `Lightmap`/`UVMap`, `AlbedoTexture` under consumer root with exact SHA-256 connected to `Surface.diffuseColor`; `mat_b` remains metadata-only (`initialShadingGroup` fallback) |
+
+## Slice 3: Nonzero LOD Result-Layer Reauthoring
+
+`write_usd_result_layer` now supports non-zero LOD topology reauthoring
+(`writer_mode = "nonzero_lod_reauthor"`) from the existing verified
+`dcc-compute-mesh::decimate` report without mutating the source USD asset or
+changing the numerical decimation kernel or ABI limits:
+
+- **Reauthored output:** overrides `points`, `faceVertexCounts`,
+  `faceVertexIndices`, all named indexed `faceVarying` UV sets (preserving
+  source `dcc_compute:sharing_mode`), indexed `faceVarying` corner normals and
+  tangents, and `materialBind` `GeomSubset` indices (setting empty `[]` for
+  retired source subsets so stale faces never leak).
+- **Provenance:** records `dcc_compute:writer_mode`, `dcc_compute:revision`,
+  `dcc_compute:source_revision`, `dcc_compute:source_sha256`,
+  `dcc_compute:source_sublayer_rel`, `dcc_compute:stop_reason`,
+  `dcc_compute:before_faces`, `dcc_compute:after_faces`,
+  `dcc_compute:collapse_count`, `dcc_compute:vertex_ids`,
+  `dcc_compute:face_ids`, `dcc_compute:vertex_map`, `dcc_compute:face_map`,
+  `dcc_compute:uv_sets`, `dcc_compute:face_charts`,
+  `dcc_compute:surface_limits`, and `dcc_compute:sampled_deviation_max_m`.
+- **Fail-closed refusals:** rejects missing `attributes.fields.surface`,
+  unsupported `skin` or `morphs` payloads, unresolved `vertex_map` /
+  `face_map` targets, missing output faces in `surface.faces`, unknown
+  `materialBind` IDs, and omitted source UV sets.
+
+Run [`examples/interop/check_usd_lod.py`](../examples/interop/check_usd_lod.py)
+to verify the 32→16 face (12 collapses) grid, held-out asymmetric curved patch
+(24→12 faces, 10 collapses), relocation integrity, and negative refusal cases:
+
+```sh
+cargo build --release --locked -p dcc-compute-cli
+python examples/interop/check_usd_lod.py target/release/dcc-compute.exe --blender <blender-exe> --maya-py <mayapy-exe>
+```
+
+### Measured Slice-3 Results
+
+Measured on Windows x64 with `usd-core`, Blender `5.2.3 LTS`, and Maya `2026` /
+MayaUSD `0.34.5`:
+
+| Case | Faces (Collapses) | Max Deviation | Headless / Relocation | Blender `5.2.3 LTS` | Maya `2026` / MayaUSD `0.34.5` |
+| --- | ---: | ---: | --- | --- | --- |
+| `grid_32_to_16` | 32 → 16 (12) | 0.0 m | PASS (`13/13` corners, `UVMap` 25→13, `Lightmap` 96→48, `mat_a`/`mat_b` 8/8, source unchanged) | PASS (16 faces, `.blend` save/reopen, `Lightmap`/`UVMap`, `mat_a`/`mat_b`, exact PNG SHA-256) | PASS (16 faces, `.ma` save/reopen, `Lightmap`/`UVMap`, `AlbedoTexture -> Surface.diffuseColor`, exact PNG SHA-256) |
+| `asymmetric_heldout` | 24 → 12 (10) | 0.002818 m | PASS (`10/10` corners, `UVMap` 20→10, `Lightmap` 72→36, `mat_a`/`mat_b` 6/6, source unchanged) | PASS (12 faces, `.blend` save/reopen, `max_dp=0`, `max_du=0`, `max_dn=4.87e-5`, exact PNG SHA-256) | PASS (12 faces, `.ma` save/reopen, `Lightmap`/`UVMap`, `AlbedoTexture -> Surface.diffuseColor`, exact PNG SHA-256) |
+| Refusal negatives (8 cases) | N/A | N/A | PASS (missing surface, skin, morphs, unresolved `vertex_map`/`face_map`, unknown material, missing surface face, omitted UV set) | N/A | N/A |
 
 ## FBX Reader License Evaluation
 

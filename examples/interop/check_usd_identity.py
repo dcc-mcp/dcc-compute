@@ -232,11 +232,11 @@ def _check_relocatable_dependencies(work_dir: Path, roundtrip: Dict[str, Any]) -
     abs_stage.GetRootLayer().Save()
     neg_absolute = validate_usd_dependencies(abs_layer_path, root_dir=consumer_root)
 
-    # Negative 4: non-zero LOD topology change MUST be refused by points-only writer.
+    # Negative 4: incomplete non-zero LOD report (missing surface attributes) MUST be refused.
     fake_lod_report = {
         "object": {"id": "identity_patch", "vertices": [{"id": "v0", "position": [0.0, 0.0, 0.0]}], "faces": [{"id": "t0", "vertices": [0, 0, 0]}]},
         "after": {"faces": 1},
-        "collapses": [{"edge": ["v0", "v1"]}],
+        "collapses": [{"kept": "v0", "removed": "v1"}],
         "stop_reason": "target_reached",
     }
     lod_refused = False
@@ -317,7 +317,7 @@ def _check_relocatable_dependencies(work_dir: Path, roundtrip: Dict[str, Any]) -
         and not neg_absolute["passed"]
         and len(neg_absolute["absolute_dependencies"]) >= 1
         and lod_refused
-        and "non-zero LOD" in lod_reason
+        and "attributes.fields.surface" in lod_reason
         and collision_refused
         and not neg_broken_ref["passed"]
         and len(neg_broken_ref["composition_errors"]) >= 1
