@@ -92,7 +92,9 @@ jobs:
       - name: Verify the offline Rust source kit after relocation
         env:
           RUSTUP_TOOLCHAIN: 1.98.1
-        run: python -B bindings/tests/source_contract.py ${{ runner.os == 'Linux' && '--output target/verified-source' || '' }}
+        run: |
+          cargo +1.98.1 fetch --locked
+          python -B bindings/tests/source_contract.py ${{ runner.os == 'Linux' && '--output target/verified-source' || '' }}
       - name: Relocate selected clients and link independent C and C++ consumers
         run: python bindings/tests/bundle_contract.py target/release ${{ steps.source.outputs.revision }}
       - name: Verify the cookbook against the full CLI and stdio MCP registry

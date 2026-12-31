@@ -309,11 +309,14 @@ fn explicit_backend_precision_receipts_and_no_silent_gpu_fallback() {
         serde_json::json!([0.0, 0.0, 0.0])
     );
 
-    // Explicit GPU request must fail closed instead of silently falling back to CPU.
+    // Explicit GPU request must fail closed instead of silently falling back to CPU or downgrading precision.
     let mut gpu = request("meters", vec![4], 2);
     gpu.backend = ComputeBackend::GpuWgpu;
     let err = inspect_neighbors(gpu).unwrap_err();
+    #[cfg(not(feature = "gpu-wgpu"))]
     assert!(err.contains("refusing silent CPU fallback"), "{err}");
+    #[cfg(feature = "gpu-wgpu")]
+    assert!(err.contains("refusing silent precision downgrade"), "{err}");
 
     // Requesting f32_rebased precision on CPU must fail closed.
     let mut f32_req = request("meters", vec![4], 2);

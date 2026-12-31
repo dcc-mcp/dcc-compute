@@ -59,7 +59,7 @@ def file_record(path):
 def relative_name(text):
     # The catalogue is produced by the build. Never use host-absolute paths.
     name = PurePosixPath(text)
-    if (not re.fullmatch(r"[a-zA-Z0-9._/-]+", text) or name.is_absolute()
+    if (not re.fullmatch(r"[a-zA-Z0-9._+/-]+", text) or name.is_absolute()
             or name.as_posix() != text or any(p in (".", "..") for p in name.parts)
             or not name.parts):
         raise ValueError("Expected a portable relative path")
