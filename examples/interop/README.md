@@ -50,5 +50,7 @@ For the opt-in OpenUSD adapter (`examples/interop/usd_asset_io.py`) and
 capability / FBX license contract, see [docs/asset-io.md](../../docs/asset-io.md).
 
 ```sh
-python examples/interop/check_usd_identity.py target/release/dcc-compute.exe
+python examples/interop/check_usd_identity.py target/release/dcc-compute.exe \
+  --blender /path/to/blender \
+  --maya-py /path/to/mayapy
 ```

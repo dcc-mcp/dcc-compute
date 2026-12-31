@@ -79,6 +79,60 @@ Checks verified:
   intentionally omitted shader networks) and `identity_result_layer.usda`
   (0 errors, 0 warnings).
 
+## Slice 2: Relocatable Dependencies & Integrity Validation
+
+The adapter now authors unflattened, relocatable USD trees instead of absolute
+sublayer paths, and exposes explicit dependency integrity validation
+(`validate_usd_dependencies`) rather than treating `Usd.Stage.Open` alone as
+success:
+
+- **Relative sublayers and textures:** `write_usd_result_layer` writes a
+  relative POSIX sublayer path (`./source/identity_source.usda`) and records
+  `dcc_compute:writer_mode = "points_only_override"`. When `texture_files` are
+  supplied to `write_usd_asset`, bytes are copied to
+  `<source_dir>/textures/<file>`, their real SHA-256 digest is recorded, and a
+  `UsdPreviewSurface` / `UsdUVTexture` (`@./textures/<file>@`) /
+  `UsdPrimvarReader_float2` graph is authored. `materialBind` subsets are
+  declared as a `partition` family when supported by OpenUSD; metadata-only
+  materials (`mat_b`) remain explicitly shader-less rather than claiming full
+  named shader parity.
+- **Frozen real PNG fixture:**
+  [`examples/interop/fixtures/relocatable/textures/grid.png`](../examples/interop/fixtures/relocatable/textures/grid.png)
+  is a deterministic 2×2 RGBA PNG (75 bytes, SHA-256
+  `9ccfc2abaa3984dc34c93aee16be0afa8a5e1395f25492b3df67897e6d00df10`).
+- **Explicit integrity validation:** `validate_usd_dependencies` verifies
+  `stage.GetCompositionErrors()` (catching broken references/payloads/sublayers),
+  checks that all sublayers, authored `Sdf.AssetPath` attributes (including
+  time-sampled attributes), and `dcc_compute:textures` metadata `asset_path`
+  entries are relative (rejecting absolute paths and URL schemes), resolve
+  inside the stage root directory, and match authored or caller-supplied SHA-256
+  digests. Assets without an available digest are surfaced explicitly in
+  `unverified_assets`. Duplicate destination texture filenames with distinct
+  content digests are rejected by `write_usd_asset`.
+- **Strict writer limitations (no disguising):** `write_usd_result_layer`
+  explicitly refuses reports with topology changes (`after.faces !=
+  source_faces` or non-empty `collapses`). Non-zero LOD topology reauthoring
+  and skin weight reauthoring remain separate future slices.
+
+### Measured Slice-2 Results
+
+Measured on Windows x64 with `usd-core 26.11`, Blender `5.2.3 LTS`, and Maya
+`2026` / MayaUSD `0.34.5` (`stop_reason = "target_reached"`, 0 collapses):
+
+| Check / Metric | Result | Notes |
+| --- | --- | --- |
+| Source USD (`source/identity_source.usda`) | 4,647 bytes | SHA-256 unchanged after result-layer write |
+| Result sublayer (`identity_result_layer.usda`) | 593 bytes | `subLayerPaths = [@./source/identity_source.usda@]` |
+| ABI 1 input / output payload | 1,553 / 2,437 bytes | Within 16 MiB / 64 MiB limits |
+| Decode / solve / write source / write result | 4.036 / 1332.896 / 604.067 / 10.126 ms | Cold CLI subprocess; peak traced Python 5,646,058 bytes |
+| Fresh-process relocation (producer deleted) | PASS | 2 layers, 1 resolved texture, 0 missing/absolute/escaped/mismatched; source/result/PNG bytes unchanged |
+| Negative: missing PNG | Rejected | `stage_open = true`, `passed = false`, `missing_assets = 1` |
+| Negative: substituted PNG | Rejected | `stage_open = true`, `passed = false`, `digest_mismatches = 1` |
+| Negative: absolute sublayer path | Rejected | `passed = false`, `absolute_dependencies = 1` |
+| Negative: non-zero LOD topology change | Refused | `AssetIoError` before writing result layer |
+| Blender `5.2.3 LTS` (relocated tree) | PASS | Editable property saved/reopened (`.blend` 89,306 bytes); `Lightmap`/`UVMap`, `mat_a`/`mat_b`, 6/6 corner classes (custom `float4` tangents excluded); `mat_a` linked to 2×2 PNG under consumer root with exact SHA-256 |
+| Maya `2026` / MayaUSD `0.34.5` (relocated tree) | PASS | Editable property saved/reopened (`.ma` 13,689 bytes); 2 faces, `Lightmap`/`UVMap`, `AlbedoTexture` under consumer root with exact SHA-256 connected to `Surface.diffuseColor`; `mat_b` remains metadata-only (`initialShadingGroup` fallback) |
+
 ## FBX Reader License Evaluation
 
 FBX is evaluated separately from USD and is **not integrated** in slice 1.

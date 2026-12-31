@@ -12,6 +12,9 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
+import re
+import shutil
 import subprocess
 import time
 import tracemalloc
@@ -39,6 +42,10 @@ CAPABILITY_CONTRACT: Dict[str, Any] = {
         "texture_sha256_provenance",
         "single_rigid_skeleton_lbs_contract",
         "non_mutating_result_sublayer",
+        "relative_sublayer_paths",
+        "relative_texture_asset_paths",
+        "usd_preview_surface_texture_binding",
+        "dependency_integrity_validation",
     ],
     "baked": [
         "material_shader_networks_host_retained",
@@ -55,9 +62,21 @@ CAPABILITY_CONTRACT: Dict[str, Any] = {
         "attribute_mesh_gt_512_vertices_or_faces",
         "missing_or_invalid_units",
         "degenerate_uv_triangles",
+        "nonzero_lod_topology_reauthoring",
+        "skin_weight_reauthoring",
+        "absolute_or_escaped_dependencies",
     ],
+    "writer_limitations": {
+        "result_layer_mode": "points_only_override",
+        "nonzero_lod_topology_reauthoring": False,
+        "skin_weight_reauthoring": False,
+    },
     "fbx_status": "evaluated_not_integrated_pending_redistributable_reader",
 }
+
+DEFAULT_GRID_TEXTURE_PATH = Path(__file__).resolve().parent / "fixtures" / "relocatable" / "textures" / "grid.png"
+DEFAULT_GRID_TEXTURE_SHA256 = "9ccfc2abaa3984dc34c93aee16be0afa8a5e1395f25492b3df67897e6d00df10"
+_DRIVE_OR_SCHEME_RE = re.compile(r"^(?:[A-Za-z]:[\\/]|[A-Za-z][A-Za-z0-9+.-]*://|file:)", re.IGNORECASE)
 
 
 class AssetIoError(RuntimeError):
@@ -223,6 +242,31 @@ def _dedup_table(values: Sequence[Tuple[float, ...]], force_split: bool = False)
     return table, indices
 
 
+def _is_non_relocatable_asset_path(raw_path: str) -> bool:
+    if not raw_path:
+        return True
+    if raw_path.startswith(("/", "\\")):
+        return True
+    if _DRIVE_OR_SCHEME_RE.match(raw_path):
+        return True
+    return False
+
+
+def _relative_posix_asset_path(from_dir: Path, target_path: Path) -> str:
+    try:
+        rel = os.path.relpath(str(target_path.resolve()), str(from_dir.resolve()))
+    except ValueError as exc:
+        raise AssetIoError(
+            "Cannot express {!r} relative to {!r}.".format(str(target_path), str(from_dir))
+        ) from exc
+    posix_rel = rel.replace("\\", "/")
+    if not posix_rel.startswith(("./", "../")):
+        posix_rel = "./" + posix_rel
+    if _is_non_relocatable_asset_path(posix_rel):
+        raise AssetIoError("Computed non-relocatable asset path: {!r}".format(posix_rel))
+    return posix_rel
+
+
 def _unit_scale_to_meters(unit: str) -> float:
     scales = {
         "meters": 1.0,
@@ -234,8 +278,50 @@ def _unit_scale_to_meters(unit: str) -> float:
     return scales[unit]
 
 
-def write_usd_asset(request: Dict[str, Any], output_path: Path) -> Dict[str, Any]:
-    """Author a clean USD asset file from a `dcc-compute-mesh` decimate payload."""
+def _author_preview_texture_network(
+    stage: Any,
+    Sdf: Any,
+    UsdShade: Any,
+    mat_prim: Any,
+    uv_set_name: str,
+    rel_asset_path: str,
+) -> None:
+    """Author a minimal UsdPreviewSurface -> UsdUVTexture -> PrimvarReader graph."""
+    mat_path = mat_prim.GetPath()
+    preview = UsdShade.Shader.Define(stage, "{}/Surface".format(mat_path))
+    preview.CreateIdAttr("UsdPreviewSurface")
+    preview.CreateInput("roughness", Sdf.ValueTypeNames.Float).Set(0.5)
+    preview.CreateInput("metallic", Sdf.ValueTypeNames.Float).Set(0.0)
+
+    reader = UsdShade.Shader.Define(stage, "{}/UVReader".format(mat_path))
+    reader.CreateIdAttr("UsdPrimvarReader_float2")
+    reader.CreateInput("varname", Sdf.ValueTypeNames.String).Set(uv_set_name)
+    reader_out = reader.CreateOutput("result", Sdf.ValueTypeNames.Float2)
+
+    tex = UsdShade.Shader.Define(stage, "{}/AlbedoTexture".format(mat_path))
+    tex.CreateIdAttr("UsdUVTexture")
+    tex.CreateInput("file", Sdf.ValueTypeNames.Asset).Set(Sdf.AssetPath(rel_asset_path))
+    tex.CreateInput("sourceColorSpace", Sdf.ValueTypeNames.Token).Set("sRGB")
+    tex.CreateInput("st", Sdf.ValueTypeNames.Float2).ConnectToSource(reader_out)
+    tex_rgb = tex.CreateOutput("rgb", Sdf.ValueTypeNames.Float3)
+
+    preview.CreateInput("diffuseColor", Sdf.ValueTypeNames.Color3f).ConnectToSource(tex_rgb)
+    mat_prim.CreateSurfaceOutput().ConnectToSource(preview.ConnectableAPI(), "surface")
+
+
+def write_usd_asset(
+    request: Dict[str, Any],
+    output_path: Path,
+    texture_files: Optional[Dict[str, Path]] = None,
+) -> Dict[str, Any]:
+    """Author a clean USD asset file from a `dcc-compute-mesh` decimate payload.
+
+    When `texture_files` maps a texture ID (e.g. ``"albedo_a"``) to a real image
+    file path, the bytes are copied into ``<output_dir>/textures/<filename>``,
+    its real SHA-256 digest is recorded in ``dcc_compute:textures``, and a
+    relocatable ``UsdPreviewSurface``/``UsdUVTexture`` network referencing
+    ``@./textures/<filename>@`` is authored on that material.
+    """
     Gf, Sdf, Usd, UsdGeom, UsdShade = _require_pxr()
 
     output_path = Path(output_path)
@@ -348,10 +434,62 @@ def write_usd_asset(request: Dict[str, Any], output_path: Path) -> Dict[str, Any
         mat_id = request["face_materials"][f["id"]]
         by_material.setdefault(mat_id, []).append(face_idx)
 
+    if hasattr(UsdGeom.Subset, "SetFamilyType"):
+        UsdGeom.Subset.SetFamilyType(usd_mesh, "materialBind", UsdGeom.Tokens.partition)
+
+    written_textures: List[Dict[str, Any]] = []
+    copied_destinations: Dict[Path, str] = {}
+    texture_files_map = texture_files or {}
     for mat_id in sorted(by_material):
         mat_prim = UsdShade.Material.Define(stage, "{}/{}".format(materials_scope.GetPath(), mat_id))
         mat_prim.GetPrim().SetCustomDataByKey("dcc_compute:material_id", mat_id)
-        textures = surface["textures"].get(mat_id, [])
+        textures: List[Dict[str, Any]] = []
+        bound_preview = False
+        for entry in surface["textures"].get(mat_id, []):
+            tex_copy = dict(entry)
+            tex_id = tex_copy.get("id", "")
+            src_file = texture_files_map.get(tex_id)
+            if src_file is not None:
+                src_path = Path(src_file).resolve(strict=True)
+                src_digest = file_sha256(src_path)
+                dest_dir = output_path.parent.resolve() / "textures"
+                dest_dir.mkdir(parents=True, exist_ok=True)
+                dest_path = (dest_dir / src_path.name).resolve()
+                existing_digest = copied_destinations.get(dest_path)
+                if existing_digest is not None and existing_digest != src_digest:
+                    raise AssetIoError(
+                        "Texture filename collision for {!r}: distinct sources map to {!r}.".format(
+                            tex_id, dest_path.name
+                        )
+                    )
+                if existing_digest is None and src_path != dest_path:
+                    shutil.copy2(str(src_path), str(dest_path))
+                copied_destinations[dest_path] = src_digest
+                rel_asset_path = _relative_posix_asset_path(output_path.parent, dest_path)
+                digest = file_sha256(dest_path)
+                tex_copy["asset_path"] = rel_asset_path
+                tex_copy["sha256"] = digest
+                written_textures.append(
+                    {
+                        "material_id": mat_id,
+                        "texture_id": tex_id,
+                        "asset_path": rel_asset_path,
+                        "path": str(dest_path),
+                        "bytes": dest_path.stat().st_size,
+                        "sha256": digest,
+                    }
+                )
+                if not bound_preview:
+                    _author_preview_texture_network(
+                        stage,
+                        Sdf,
+                        UsdShade,
+                        mat_prim,
+                        tex_copy.get("uv_set", sets[0]["name"]),
+                        rel_asset_path,
+                    )
+                    bound_preview = True
+            textures.append(tex_copy)
         mat_prim.GetPrim().SetCustomDataByKey("dcc_compute:textures", json.dumps(textures))
 
         subset = UsdGeom.Subset.CreateGeomSubset(
@@ -364,11 +502,14 @@ def write_usd_asset(request: Dict[str, Any], output_path: Path) -> Dict[str, Any
         UsdShade.MaterialBindingAPI.Apply(subset.GetPrim()).Bind(mat_prim)
 
     stage.GetRootLayer().Save()
-    return {
+    result: Dict[str, Any] = {
         "path": str(output_path),
         "bytes": output_path.stat().st_size,
         "sha256": file_sha256(output_path),
     }
+    if written_textures:
+        result["textures"] = written_textures
+    return result
 
 
 def write_usd_result_layer(
@@ -376,9 +517,11 @@ def write_usd_result_layer(
     result_report: Dict[str, Any],
     output_layer_path: Path,
 ) -> Dict[str, Any]:
-    """Write a non-mutating USD result layer that sublayers `source_path`.
+    """Write a non-mutating USD result layer with a relative sublayer path.
 
-    The source layer file hash is checked before and after authoring.
+    The source layer file hash is checked before and after authoring. Only
+    identity/points-only overrides are supported by this writer; topology
+    changes (non-zero LOD reduction) are explicitly refused rather than masked.
     """
     Gf, Sdf, Usd, UsdGeom, _ = _require_pxr()
 
@@ -386,14 +529,32 @@ def write_usd_result_layer(
     output_layer_path = Path(output_layer_path).resolve()
     source_sha_before = file_sha256(source_path)
 
+    source_stage = Usd.Stage.Open(str(source_path))
+    if source_stage is None:
+        raise AssetIoError("Failed to open source USD stage: {}".format(source_path))
+
+    source_mesh_prim = _find_single_mesh(source_stage, UsdGeom)
+    source_counts = list(UsdGeom.Mesh(source_mesh_prim).GetFaceVertexCountsAttr().Get() or [])
+    obj = result_report["object"]
+    after_faces = int(result_report.get("after", {}).get("faces", len(obj.get("faces", []))))
+    collapses = list(result_report.get("collapses", []) or [])
+    if after_faces != len(source_counts) or collapses:
+        raise AssetIoError(
+            "Current result-layer writer supports identity/points-only overrides only; "
+            "non-zero LOD topology reauthoring ({} -> {} faces, {} collapses) is not supported.".format(
+                len(source_counts), after_faces, len(collapses)
+            )
+        )
+
     output_layer_path.parent.mkdir(parents=True, exist_ok=True)
     if output_layer_path.exists():
         output_layer_path.unlink()
 
-    source_stage = Usd.Stage.Open(str(source_path))
+    rel_sublayer = _relative_posix_asset_path(output_layer_path.parent, source_path)
+
     stage = Usd.Stage.CreateNew(str(output_layer_path))
     root_layer = stage.GetRootLayer()
-    root_layer.subLayerPaths.append(str(source_path))
+    root_layer.subLayerPaths.append(rel_sublayer)
     UsdGeom.SetStageMetersPerUnit(stage, float(UsdGeom.GetStageMetersPerUnit(source_stage)))
     UsdGeom.SetStageUpAxis(stage, UsdGeom.GetStageUpAxis(source_stage))
     default_prim = source_stage.GetDefaultPrim()
@@ -401,12 +562,13 @@ def write_usd_result_layer(
         stage.SetDefaultPrim(stage.GetPrimAtPath(default_prim.GetPath()))
     stage.SetEditTarget(Usd.EditTarget(root_layer))
 
-    obj = result_report["object"]
     mesh_prim = stage.OverridePrim("/World/{}".format(obj["id"]))
     usd_mesh = UsdGeom.Mesh(mesh_prim)
     usd_mesh.GetPointsAttr().Set([Gf.Vec3f(*v["position"]) for v in obj["vertices"]])
     mesh_prim.SetCustomDataByKey("dcc_compute:stop_reason", result_report.get("stop_reason", "unknown"))
-    mesh_prim.SetCustomDataByKey("dcc_compute:after_faces", result_report.get("after", {}).get("faces", len(obj["faces"])))
+    mesh_prim.SetCustomDataByKey("dcc_compute:after_faces", after_faces)
+    mesh_prim.SetCustomDataByKey("dcc_compute:writer_mode", "points_only_override")
+    mesh_prim.SetCustomDataByKey("dcc_compute:source_sublayer_rel", rel_sublayer)
     root_layer.Save()
 
     source_sha_after = file_sha256(source_path)
@@ -417,8 +579,314 @@ def write_usd_result_layer(
         "path": str(output_layer_path),
         "bytes": output_layer_path.stat().st_size,
         "sha256": file_sha256(output_layer_path),
+        "source_sublayer_path": rel_sublayer,
+        "writer_mode": "points_only_override",
         "source_unchanged": True,
         "source_sha256": source_sha_after,
+    }
+
+
+def _collect_expected_texture_digests(stage: Any, UsdShade: Any) -> Dict[str, str]:
+    """Collect authored SHA-256 expectations from material custom metadata."""
+    expected: Dict[str, str] = {}
+    for prim in stage.Traverse():
+        if not prim.IsA(UsdShade.Material):
+            continue
+        raw = prim.GetCustomDataByKey("dcc_compute:textures")
+        if not raw:
+            continue
+        try:
+            entries = json.loads(raw)
+        except Exception:
+            continue
+        for entry in entries:
+            digest = entry.get("sha256")
+            if not digest:
+                continue
+            asset_path = entry.get("asset_path")
+            if asset_path:
+                expected[asset_path.replace("\\", "/")] = str(digest).lower()
+            tex_id = entry.get("id")
+            if tex_id:
+                expected[str(tex_id)] = str(digest).lower()
+    return expected
+
+
+def _is_within_root(candidate: Path, root_dir: Path) -> bool:
+    try:
+        candidate.resolve().relative_to(root_dir.resolve())
+        return True
+    except ValueError:
+        return False
+
+
+def validate_usd_dependencies(
+    usd_path: Path,
+    root_dir: Optional[Path] = None,
+    expected_digests: Optional[Dict[str, str]] = None,
+) -> Dict[str, Any]:
+    """Validate that a USD stage is relocatable and all dependencies resolve intact.
+
+    Unlike calling ``Usd.Stage.Open`` alone (which still succeeds when texture
+    files are missing or replaced), this checks:
+    - Stage composition errors (broken references, payloads, sublayers; stages
+      are opened with default ``LoadAll`` so loaded payloads are covered).
+    - All sublayer, authored ``Sdf.AssetPath`` (including time-sampled), and
+      ``dcc_compute:textures`` metadata ``asset_path`` entries are relative.
+    - All resolved files exist on disk under ``root_dir``.
+    - All non-layer texture assets match authored or caller-supplied SHA-256 digests
+      (assets with no available digest are explicitly listed in ``unverified_assets``).
+    """
+    _, Sdf, Usd, _, UsdShade = _require_pxr()
+
+    usd_path = Path(usd_path).resolve()
+    root = Path(root_dir).resolve() if root_dir is not None else usd_path.parent
+
+    if not usd_path.is_file():
+        return {
+            "stage_path": str(usd_path),
+            "root_dir": str(root),
+            "stage_open": False,
+            "layers": [],
+            "composition_errors": [],
+            "resolved_assets": [],
+            "unverified_assets": [],
+            "missing_assets": [{"kind": "root_layer", "authored_path": str(usd_path)}],
+            "absolute_dependencies": [],
+            "escaped_assets": [],
+            "digest_mismatches": [],
+            "passed": False,
+        }
+
+    stage = Usd.Stage.Open(str(usd_path))
+    if stage is None:
+        return {
+            "stage_path": str(usd_path),
+            "root_dir": str(root),
+            "stage_open": False,
+            "layers": [],
+            "composition_errors": [],
+            "resolved_assets": [],
+            "unverified_assets": [],
+            "missing_assets": [{"kind": "root_layer", "authored_path": str(usd_path)}],
+            "absolute_dependencies": [],
+            "escaped_assets": [],
+            "digest_mismatches": [],
+            "passed": False,
+        }
+
+    layers_info: List[Dict[str, Any]] = []
+    composition_errors: List[Dict[str, Any]] = [
+        {"error": str(err)} for err in (stage.GetCompositionErrors() or [])
+    ]
+    resolved_assets: List[Dict[str, Any]] = []
+    unverified_assets: List[Dict[str, Any]] = []
+    missing_assets: List[Dict[str, Any]] = []
+    absolute_dependencies: List[Dict[str, Any]] = []
+    escaped_assets: List[Dict[str, Any]] = []
+    digest_mismatches: List[Dict[str, Any]] = []
+
+    layer_stack = list(stage.GetLayerStack(includeSessionLayers=False))
+    for layer in layer_stack:
+        layer_real = Path(layer.realPath).resolve() if layer.realPath else None
+        if layer_real is not None:
+            if not _is_within_root(layer_real, root):
+                escaped_assets.append(
+                    {
+                        "kind": "layer",
+                        "resolved_path": str(layer_real),
+                    }
+                )
+            layers_info.append(
+                {
+                    "relative_to_root": _relative_posix_asset_path(root, layer_real)
+                    if _is_within_root(layer_real, root)
+                    else str(layer_real),
+                    "bytes": layer_real.stat().st_size if layer_real.is_file() else 0,
+                    "sha256": file_sha256(layer_real) if layer_real.is_file() else None,
+                }
+            )
+        for sub_rel in list(layer.subLayerPaths):
+            if _is_non_relocatable_asset_path(sub_rel):
+                absolute_dependencies.append(
+                    {
+                        "kind": "sublayer",
+                        "owner": str(layer.identifier),
+                        "authored_path": sub_rel,
+                    }
+                )
+                continue
+            if layer_real is None:
+                missing_assets.append(
+                    {
+                        "kind": "sublayer",
+                        "owner": str(layer.identifier),
+                        "authored_path": sub_rel,
+                    }
+                )
+                continue
+            target = (layer_real.parent / sub_rel).resolve()
+            if not target.is_file():
+                missing_assets.append(
+                    {
+                        "kind": "sublayer",
+                        "owner": _relative_posix_asset_path(root, layer_real)
+                        if _is_within_root(layer_real, root)
+                        else str(layer_real),
+                        "authored_path": sub_rel,
+                    }
+                )
+            elif not _is_within_root(target, root):
+                escaped_assets.append(
+                    {
+                        "kind": "sublayer",
+                        "authored_path": sub_rel,
+                        "resolved_path": str(target),
+                    }
+                )
+
+    authored_digests = _collect_expected_texture_digests(stage, UsdShade)
+    caller_digests = {k.replace("\\", "/"): v.lower() for k, v in (expected_digests or {}).items()}
+    seen_checked: set = set()
+
+    def _validate_asset_ref(
+        owner: str,
+        raw_path: str,
+        anchor_dir: Path,
+        entry_sha: Optional[str] = None,
+    ) -> None:
+        if _is_non_relocatable_asset_path(raw_path):
+            absolute_dependencies.append(
+                {
+                    "kind": "asset",
+                    "owner": owner,
+                    "authored_path": raw_path,
+                }
+            )
+            return
+        target = (anchor_dir / raw_path).resolve()
+        if not target.is_file():
+            missing_assets.append(
+                {
+                    "kind": "asset",
+                    "owner": owner,
+                    "authored_path": raw_path,
+                }
+            )
+            return
+        if not _is_within_root(target, root):
+            escaped_assets.append(
+                {
+                    "kind": "asset",
+                    "owner": owner,
+                    "authored_path": raw_path,
+                    "resolved_path": str(target),
+                }
+            )
+            return
+
+        rel_key = raw_path.replace("\\", "/")
+        rel_to_root = _relative_posix_asset_path(root, target)
+        dedup_key = (owner, rel_to_root)
+        if dedup_key in seen_checked:
+            return
+        seen_checked.add(dedup_key)
+
+        actual_sha = file_sha256(target)
+        expected_sha = (
+            caller_digests.get(rel_to_root)
+            or caller_digests.get(rel_key)
+            or caller_digests.get(target.name)
+            or (entry_sha.lower() if entry_sha else None)
+            or authored_digests.get(rel_key)
+        )
+        if expected_sha is not None and actual_sha != expected_sha:
+            digest_mismatches.append(
+                {
+                    "kind": "asset",
+                    "owner": owner,
+                    "authored_path": raw_path,
+                    "expected_sha256": expected_sha,
+                    "actual_sha256": actual_sha,
+                }
+            )
+            return
+
+        record = {
+            "owner": owner,
+            "authored_path": raw_path,
+            "relative_to_root": rel_to_root,
+            "bytes": target.stat().st_size,
+            "sha256": actual_sha,
+        }
+        if expected_sha is None:
+            unverified_assets.append(record)
+        else:
+            resolved_assets.append(record)
+
+    for prim in stage.Traverse():
+        # 1. Authored Asset / AssetArray attributes (including time-sampled values)
+        for attr in prim.GetAuthoredAttributes():
+            type_name = attr.GetTypeName()
+            if type_name not in (Sdf.ValueTypeNames.Asset, Sdf.ValueTypeNames.AssetArray):
+                continue
+            time_codes = [Usd.TimeCode.Default()] + list(attr.GetTimeSamples() or [])
+            prop_stack = attr.GetPropertyStack()
+            anchor_layer = prop_stack[0].layer if prop_stack else stage.GetRootLayer()
+            anchor_real = Path(anchor_layer.realPath).resolve() if anchor_layer.realPath else usd_path
+            for tc in time_codes:
+                val = attr.Get(tc)
+                if val is None:
+                    continue
+                asset_items = list(val) if type_name == Sdf.ValueTypeNames.AssetArray else [val]
+                for item in asset_items:
+                    raw_path = getattr(item, "path", "") or ""
+                    _validate_asset_ref(str(attr.GetPath()), raw_path, anchor_real.parent)
+
+        # 2. Metadata-declared texture files (catches copied textures not bound to a shader)
+        if prim.IsA(UsdShade.Material):
+            raw_meta = prim.GetCustomDataByKey("dcc_compute:textures")
+            if not raw_meta:
+                continue
+            try:
+                meta_entries = json.loads(raw_meta)
+            except Exception:
+                continue
+            prim_stack = prim.GetPrimStack()
+            anchor_layer = prim_stack[0].layer if prim_stack else stage.GetRootLayer()
+            anchor_real = Path(anchor_layer.realPath).resolve() if anchor_layer.realPath else usd_path
+            for entry in meta_entries:
+                asset_path = entry.get("asset_path")
+                if not asset_path:
+                    continue
+                tex_id = entry.get("id", "unknown")
+                _validate_asset_ref(
+                    "{}[dcc_compute:textures:{}]".format(prim.GetPath(), tex_id),
+                    str(asset_path),
+                    anchor_real.parent,
+                    entry_sha=entry.get("sha256"),
+                )
+
+    passed = (
+        not composition_errors
+        and not missing_assets
+        and not absolute_dependencies
+        and not escaped_assets
+        and not digest_mismatches
+    )
+    return {
+        "stage_path": str(usd_path),
+        "root_dir": str(root),
+        "stage_open": True,
+        "layers": layers_info,
+        "composition_errors": composition_errors,
+        "resolved_assets": resolved_assets,
+        "unverified_assets": unverified_assets,
+        "missing_assets": missing_assets,
+        "absolute_dependencies": absolute_dependencies,
+        "escaped_assets": escaped_assets,
+        "digest_mismatches": digest_mismatches,
+        "passed": passed,
     }
 
 
@@ -550,7 +1018,14 @@ def read_usd_snapshot(usd_path: Path) -> Tuple[Dict[str, Any], Dict[str, Any]]:
                 mat_id = str(custom_id)
             tex_raw = mat_prim.GetCustomDataByKey("dcc_compute:textures")
             if tex_raw:
-                textures[mat_id] = json.loads(tex_raw)
+                textures[mat_id] = [
+                    {
+                        "id": entry["id"],
+                        "uv_set": entry["uv_set"],
+                        "sha256": entry["sha256"],
+                    }
+                    for entry in json.loads(tex_raw)
+                ]
         for fi in list(subset.GetIndicesAttr().Get() or []):
             face_materials[face_ids[int(fi)]] = mat_id
     for fid in face_ids:
@@ -756,18 +1231,19 @@ def run_cli_identity_solve(cli_binary: Path, request: Dict[str, Any]) -> Tuple[D
 def measure_identity_roundtrip(
     cli_binary: Path,
     work_dir: Path,
+    texture_files: Optional[Dict[str, Path]] = None,
 ) -> Dict[str, Any]:
     """Run full zero-reduction USD round-trip with separate decode/solve/write metrics."""
     work_dir = Path(work_dir)
     work_dir.mkdir(parents=True, exist_ok=True)
-    source_usd = work_dir / "identity_source.usda"
+    source_usd = work_dir / "source" / "identity_source.usda"
     result_usd = work_dir / "identity_result_layer.usda"
 
     fixture = build_identity_fixture()
 
     tracemalloc.start()
     t_write0 = time.perf_counter()
-    source_info = write_usd_asset(fixture, source_usd)
+    source_info = write_usd_asset(fixture, source_usd, texture_files=texture_files)
     source_write_ms = (time.perf_counter() - t_write0) * 1000.0
 
     t_decode = time.perf_counter()
@@ -792,13 +1268,16 @@ def measure_identity_roundtrip(
     }
     equiv_decoded_vs_solver = compare_corner_equivalence(decoded_req, solver_snapshot)
 
-    # Verify result layer preserves source layer unchanged and keeps authored UV/normal topology
+    # Verify result layer preserves source layer unchanged, keeps authored UV/normal topology,
+    # and passes relocatable dependency integrity checks.
     _, result_loss = read_usd_snapshot(result_usd)
+    dep_validation = validate_usd_dependencies(result_usd, root_dir=work_dir)
 
     return {
         "capability_contract": CAPABILITY_CONTRACT,
         "source_usd": source_info,
         "result_layer_usd": result_info,
+        "dependency_validation": dep_validation,
         "metrics": {
             "decode_ms": round(decode_ms, 3),
             "solve_ms": solve_metrics["solve_ms"],
@@ -815,6 +1294,8 @@ def measure_identity_roundtrip(
             "uv_topology_source": loss_report["uv_topology"],
             "uv_topology_result_layer": result_loss["uv_topology"],
             "source_sha256_unchanged": result_info["source_unchanged"],
+            "source_sublayer_path": result_info["source_sublayer_path"],
+            "dependencies_valid": dep_validation["passed"],
         },
         "passed": (
             report["stop_reason"] == "target_reached"
@@ -822,6 +1303,8 @@ def measure_identity_roundtrip(
             and equiv_fixture_vs_decoded["passed"]
             and equiv_decoded_vs_solver["passed"]
             and result_info["source_unchanged"]
+            and not _is_non_relocatable_asset_path(result_info["source_sublayer_path"])
+            and dep_validation["passed"]
             and solve_metrics["within_abi_limits"]
             and loss_report["uv_topology"]["UVMap"]["unique_table_entries"] == 4
             and loss_report["uv_topology"]["Lightmap"]["unique_table_entries"] == 6
