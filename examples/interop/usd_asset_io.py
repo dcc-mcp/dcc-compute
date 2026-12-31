@@ -438,6 +438,7 @@ def write_usd_asset(
         UsdGeom.Subset.SetFamilyType(usd_mesh, "materialBind", UsdGeom.Tokens.partition)
 
     written_textures: List[Dict[str, Any]] = []
+    copied_destinations: Dict[Path, str] = {}
     texture_files_map = texture_files or {}
     for mat_id in sorted(by_material):
         mat_prim = UsdShade.Material.Define(stage, "{}/{}".format(materials_scope.GetPath(), mat_id))
@@ -450,11 +451,20 @@ def write_usd_asset(
             src_file = texture_files_map.get(tex_id)
             if src_file is not None:
                 src_path = Path(src_file).resolve(strict=True)
+                src_digest = file_sha256(src_path)
                 dest_dir = output_path.parent.resolve() / "textures"
                 dest_dir.mkdir(parents=True, exist_ok=True)
-                dest_path = dest_dir / src_path.name
-                if src_path != dest_path.resolve():
+                dest_path = (dest_dir / src_path.name).resolve()
+                existing_digest = copied_destinations.get(dest_path)
+                if existing_digest is not None and existing_digest != src_digest:
+                    raise AssetIoError(
+                        "Texture filename collision for {!r}: distinct sources map to {!r}.".format(
+                            tex_id, dest_path.name
+                        )
+                    )
+                if existing_digest is None and src_path != dest_path:
                     shutil.copy2(str(src_path), str(dest_path))
+                copied_destinations[dest_path] = src_digest
                 rel_asset_path = _relative_posix_asset_path(output_path.parent, dest_path)
                 digest = file_sha256(dest_path)
                 tex_copy["asset_path"] = rel_asset_path
@@ -619,9 +629,12 @@ def validate_usd_dependencies(
 
     Unlike calling ``Usd.Stage.Open`` alone (which still succeeds when texture
     files are missing or replaced), this checks:
-    - All sublayer and asset paths are relative (no absolute paths or URL schemes).
+    - Stage composition errors (broken references, payloads, sublayers).
+    - All sublayer, authored ``Sdf.AssetPath`` (including time-sampled), and
+      ``dcc_compute:textures`` metadata ``asset_path`` entries are relative.
     - All resolved files exist on disk under ``root_dir``.
-    - All non-layer texture assets match authored or caller-supplied SHA-256 digests.
+    - All non-layer texture assets match authored or caller-supplied SHA-256 digests
+      (assets with no available digest are explicitly listed in ``unverified_assets``).
     """
     _, Sdf, Usd, _, UsdShade = _require_pxr()
 
@@ -634,7 +647,9 @@ def validate_usd_dependencies(
             "root_dir": str(root),
             "stage_open": False,
             "layers": [],
+            "composition_errors": [],
             "resolved_assets": [],
+            "unverified_assets": [],
             "missing_assets": [{"kind": "root_layer", "authored_path": str(usd_path)}],
             "absolute_dependencies": [],
             "escaped_assets": [],
@@ -649,7 +664,9 @@ def validate_usd_dependencies(
             "root_dir": str(root),
             "stage_open": False,
             "layers": [],
+            "composition_errors": [],
             "resolved_assets": [],
+            "unverified_assets": [],
             "missing_assets": [{"kind": "root_layer", "authored_path": str(usd_path)}],
             "absolute_dependencies": [],
             "escaped_assets": [],
@@ -658,7 +675,11 @@ def validate_usd_dependencies(
         }
 
     layers_info: List[Dict[str, Any]] = []
+    composition_errors: List[Dict[str, Any]] = [
+        {"error": str(err)} for err in (stage.GetCompositionErrors() or [])
+    ]
     resolved_assets: List[Dict[str, Any]] = []
+    unverified_assets: List[Dict[str, Any]] = []
     missing_assets: List[Dict[str, Any]] = []
     absolute_dependencies: List[Dict[str, Any]] = []
     escaped_assets: List[Dict[str, Any]] = []
@@ -725,85 +746,130 @@ def validate_usd_dependencies(
 
     authored_digests = _collect_expected_texture_digests(stage, UsdShade)
     caller_digests = {k.replace("\\", "/"): v.lower() for k, v in (expected_digests or {}).items()}
+    seen_checked: set = set()
+
+    def _validate_asset_ref(
+        owner: str,
+        raw_path: str,
+        anchor_dir: Path,
+        entry_sha: Optional[str] = None,
+    ) -> None:
+        if _is_non_relocatable_asset_path(raw_path):
+            absolute_dependencies.append(
+                {
+                    "kind": "asset",
+                    "owner": owner,
+                    "authored_path": raw_path,
+                }
+            )
+            return
+        target = (anchor_dir / raw_path).resolve()
+        if not target.is_file():
+            missing_assets.append(
+                {
+                    "kind": "asset",
+                    "owner": owner,
+                    "authored_path": raw_path,
+                }
+            )
+            return
+        if not _is_within_root(target, root):
+            escaped_assets.append(
+                {
+                    "kind": "asset",
+                    "owner": owner,
+                    "authored_path": raw_path,
+                    "resolved_path": str(target),
+                }
+            )
+            return
+
+        rel_key = raw_path.replace("\\", "/")
+        rel_to_root = _relative_posix_asset_path(root, target)
+        dedup_key = (owner, rel_to_root)
+        if dedup_key in seen_checked:
+            return
+        seen_checked.add(dedup_key)
+
+        actual_sha = file_sha256(target)
+        expected_sha = (
+            caller_digests.get(rel_to_root)
+            or caller_digests.get(rel_key)
+            or caller_digests.get(target.name)
+            or (entry_sha.lower() if entry_sha else None)
+            or authored_digests.get(rel_key)
+        )
+        if expected_sha is not None and actual_sha != expected_sha:
+            digest_mismatches.append(
+                {
+                    "kind": "asset",
+                    "owner": owner,
+                    "authored_path": raw_path,
+                    "expected_sha256": expected_sha,
+                    "actual_sha256": actual_sha,
+                }
+            )
+            return
+
+        record = {
+            "owner": owner,
+            "authored_path": raw_path,
+            "relative_to_root": rel_to_root,
+            "bytes": target.stat().st_size,
+            "sha256": actual_sha,
+        }
+        if expected_sha is None:
+            unverified_assets.append(record)
+        else:
+            resolved_assets.append(record)
 
     for prim in stage.Traverse():
+        # 1. Authored Asset / AssetArray attributes (including time-sampled values)
         for attr in prim.GetAuthoredAttributes():
             type_name = attr.GetTypeName()
             if type_name not in (Sdf.ValueTypeNames.Asset, Sdf.ValueTypeNames.AssetArray):
                 continue
-            val = attr.Get()
-            if val is None:
-                continue
-            asset_items = list(val) if type_name == Sdf.ValueTypeNames.AssetArray else [val]
+            time_samples = list(attr.GetTimeSamples() or [])
+            time_codes = time_samples if time_samples else [Usd.TimeCode.Default()]
             prop_stack = attr.GetPropertyStack()
             anchor_layer = prop_stack[0].layer if prop_stack else stage.GetRootLayer()
             anchor_real = Path(anchor_layer.realPath).resolve() if anchor_layer.realPath else usd_path
+            for tc in time_codes:
+                val = attr.Get(tc)
+                if val is None:
+                    continue
+                asset_items = list(val) if type_name == Sdf.ValueTypeNames.AssetArray else [val]
+                for item in asset_items:
+                    raw_path = getattr(item, "path", "") or ""
+                    _validate_asset_ref(str(attr.GetPath()), raw_path, anchor_real.parent)
 
-            for item in asset_items:
-                raw_path = getattr(item, "path", "") or ""
-                if _is_non_relocatable_asset_path(raw_path):
-                    absolute_dependencies.append(
-                        {
-                            "kind": "asset",
-                            "owner": str(attr.GetPath()),
-                            "authored_path": raw_path,
-                        }
-                    )
+        # 2. Metadata-declared texture files (catches copied textures not bound to a shader)
+        if prim.IsA(UsdShade.Material):
+            raw_meta = prim.GetCustomDataByKey("dcc_compute:textures")
+            if not raw_meta:
+                continue
+            try:
+                meta_entries = json.loads(raw_meta)
+            except Exception:
+                continue
+            prim_stack = prim.GetPrimStack()
+            anchor_layer = prim_stack[0].layer if prim_stack else stage.GetRootLayer()
+            anchor_real = Path(anchor_layer.realPath).resolve() if anchor_layer.realPath else usd_path
+            for entry in meta_entries:
+                asset_path = entry.get("asset_path")
+                if not asset_path:
                     continue
-                target = (anchor_real.parent / raw_path).resolve()
-                if not target.is_file():
-                    missing_assets.append(
-                        {
-                            "kind": "asset",
-                            "owner": str(attr.GetPath()),
-                            "authored_path": raw_path,
-                        }
-                    )
-                    continue
-                if not _is_within_root(target, root):
-                    escaped_assets.append(
-                        {
-                            "kind": "asset",
-                            "owner": str(attr.GetPath()),
-                            "authored_path": raw_path,
-                            "resolved_path": str(target),
-                        }
-                    )
-                    continue
-
-                actual_sha = file_sha256(target)
-                rel_key = raw_path.replace("\\", "/")
-                rel_to_root = _relative_posix_asset_path(root, target)
-                expected_sha = (
-                    caller_digests.get(rel_to_root)
-                    or caller_digests.get(rel_key)
-                    or caller_digests.get(target.name)
-                    or authored_digests.get(rel_key)
-                )
-                if expected_sha is not None and actual_sha != expected_sha:
-                    digest_mismatches.append(
-                        {
-                            "kind": "asset",
-                            "owner": str(attr.GetPath()),
-                            "authored_path": raw_path,
-                            "expected_sha256": expected_sha,
-                            "actual_sha256": actual_sha,
-                        }
-                    )
-                    continue
-
-                resolved_assets.append(
-                    {
-                        "owner": str(attr.GetPath()),
-                        "authored_path": raw_path,
-                        "relative_to_root": rel_to_root,
-                        "bytes": target.stat().st_size,
-                        "sha256": actual_sha,
-                    }
+                tex_id = entry.get("id", "unknown")
+                _validate_asset_ref(
+                    "{}[dcc_compute:textures:{}]".format(prim.GetPath(), tex_id),
+                    str(asset_path),
+                    anchor_real.parent,
+                    entry_sha=entry.get("sha256"),
                 )
 
     passed = (
-        not missing_assets
+        not composition_errors
+        and not missing_assets
         and not absolute_dependencies
         and not escaped_assets
         and not digest_mismatches
@@ -813,7 +879,9 @@ def validate_usd_dependencies(
         "root_dir": str(root),
         "stage_open": True,
         "layers": layers_info,
+        "composition_errors": composition_errors,
         "resolved_assets": resolved_assets,
+        "unverified_assets": unverified_assets,
         "missing_assets": missing_assets,
         "absolute_dependencies": absolute_dependencies,
         "escaped_assets": escaped_assets,

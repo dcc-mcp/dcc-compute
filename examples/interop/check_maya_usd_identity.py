@@ -13,11 +13,21 @@ maya.standalone.initialize(name="python")
 import maya.cmds as cmds  # type: ignore
 
 
-def _find_texture_info(consumer_root, expected_sha256):
+def _find_texture_info(mesh_shape, consumer_root, expected_sha256):
+    mesh_engines = set(cmds.listConnections(mesh_shape, type="shadingEngine") or [])
     file_nodes = cmds.ls(type="file") or []
     for node in file_nodes:
         raw_path = cmds.getAttr(node + ".fileTextureName") or ""
         if not raw_path:
+            continue
+        conns = cmds.listConnections(node + ".outColor", destination=True, plugs=True) or []
+        shader_nodes = cmds.listConnections(node + ".outColor", destination=True, source=False) or []
+        bound_engines = set()
+        for shader in shader_nodes:
+            for se in (cmds.listConnections(shader, type="shadingEngine") or []):
+                if se in mesh_engines:
+                    bound_engines.add(se)
+        if not bound_engines:
             continue
         resolved = Path(raw_path).resolve()
         exists = resolved.is_file()
@@ -29,7 +39,6 @@ def _find_texture_info(consumer_root, expected_sha256):
                 under_root = True
             except ValueError:
                 under_root = False
-        conns = cmds.listConnections(node + ".outColor", destination=True, plugs=True) or []
         return {
             "file_node": node,
             "exists": exists,
@@ -37,6 +46,7 @@ def _find_texture_info(consumer_root, expected_sha256):
             "sha256": sha,
             "digest_matches": (sha == expected_sha256.lower()) if expected_sha256 else True,
             "connected_to": conns,
+            "bound_shading_engines": sorted(bound_engines),
         }
     return {
         "file_node": None,
@@ -45,6 +55,7 @@ def _find_texture_info(consumer_root, expected_sha256):
         "sha256": None,
         "digest_matches": False,
         "connected_to": [],
+        "bound_shading_engines": [],
     }
 
 
@@ -94,7 +105,7 @@ def main():
     face_count = int(cmds.polyEvaluate(reopened_meshes[0], face=True))
     uv_sets = sorted(cmds.polyUVSet(reopened_meshes[0], query=True, allUVSets=True) or [])
     shading_engines = sorted(set(cmds.listConnections(reopened_meshes[0], type="shadingEngine") or []))
-    tex_info = _find_texture_info(consumer_root, expected_sha256)
+    tex_info = _find_texture_info(reopened_meshes[0], consumer_root, expected_sha256)
 
     payload = {
         "maya_version": cmds.about(version=True),

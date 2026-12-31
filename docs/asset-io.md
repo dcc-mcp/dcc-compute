@@ -100,10 +100,15 @@ success:
   [`examples/interop/fixtures/relocatable/textures/grid.png`](../examples/interop/fixtures/relocatable/textures/grid.png)
   is a deterministic 2×2 RGBA PNG (75 bytes, SHA-256
   `9ccfc2abaa3984dc34c93aee16be0afa8a5e1395f25492b3df67897e6d00df10`).
-- **Explicit integrity validation:** `validate_usd_dependencies` verifies that
-  all sublayers and authored `Sdf.AssetPath` references are relative (rejecting
-  absolute paths and URL schemes), resolve inside the stage root directory, and
-  match authored or caller-supplied SHA-256 digests.
+- **Explicit integrity validation:** `validate_usd_dependencies` verifies
+  `stage.GetCompositionErrors()` (catching broken references/payloads/sublayers),
+  checks that all sublayers, authored `Sdf.AssetPath` attributes (including
+  time-sampled attributes), and `dcc_compute:textures` metadata `asset_path`
+  entries are relative (rejecting absolute paths and URL schemes), resolve
+  inside the stage root directory, and match authored or caller-supplied SHA-256
+  digests. Assets without an available digest are surfaced explicitly in
+  `unverified_assets`. Duplicate destination texture filenames with distinct
+  content digests are rejected by `write_usd_asset`.
 - **Strict writer limitations (no disguising):** `write_usd_result_layer`
   explicitly refuses reports with topology changes (`after.faces !=
   source_faces` or non-empty `collapses`). Non-zero LOD topology reauthoring

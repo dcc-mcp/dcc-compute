@@ -143,8 +143,8 @@ def _make_alt_png_bytes() -> bytes:
         return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
 
     rows = bytes([
-        0, 20, 20, 20, 255,   0, 20, 20, 20, 255,
-        0, 20, 20, 20, 255,   0, 20, 20, 20, 255,
+        0, 20, 20, 20, 255,   20, 20, 20, 255,
+        0, 20, 20, 20, 255,   20, 20, 20, 255,
     ])
     ihdr = struct.pack(">IIBBBBB", 2, 2, 8, 6, 0, 0, 0)
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(rows, level=9)) + chunk(b"IEND", b"")
@@ -247,23 +247,82 @@ def _check_relocatable_dependencies(work_dir: Path, roundtrip: Dict[str, Any]) -
         lod_refused = True
         lod_reason = str(exc)
 
+    # Negative 5: duplicate destination texture filename with distinct content MUST be refused.
+    alt_dir_a = work_dir / "dup_src_a"
+    alt_dir_b = work_dir / "dup_src_b"
+    alt_dir_a.mkdir(parents=True, exist_ok=True)
+    alt_dir_b.mkdir(parents=True, exist_ok=True)
+    dup_a = alt_dir_a / "grid.png"
+    dup_b = alt_dir_b / "grid.png"
+    dup_a.write_bytes(DEFAULT_GRID_TEXTURE_PATH.read_bytes())
+    dup_b.write_bytes(_make_alt_png_bytes())
+    dup_fix = build_identity_fixture()
+    dup_fix["attributes"]["surface"]["textures"]["mat_a"].append(
+        {"id": "albedo_a_extra", "uv_set": "UVMap", "sha256": "3" * 64}
+    )
+    collision_refused = False
+    try:
+        write_usd_asset(
+            dup_fix,
+            work_dir / "dup_collision.usda",
+            texture_files={"albedo_a": dup_a, "albedo_a_extra": dup_b},
+        )
+    except AssetIoError as exc:
+        collision_refused = "collision" in str(exc).lower()
+
+    # Negative 6: broken USD reference MUST fail via composition_errors.
+    ref_layer_path = work_dir / "broken_ref_negative.usda"
+    if ref_layer_path.exists():
+        ref_layer_path.unlink()
+    ref_stage = Usd.Stage.CreateNew(str(ref_layer_path))
+    broken_prim = ref_stage.DefinePrim("/World/BrokenRef")
+    broken_prim.GetReferences().AddReference("./does_not_exist.usda")
+    ref_stage.GetRootLayer().Save()
+    neg_broken_ref = validate_usd_dependencies(ref_layer_path, root_dir=work_dir)
+
+    # Negative 7: unbound second metadata texture copied onto mat_a MUST fail when removed.
+    extra_dir = work_dir / "unbound_meta_tree"
+    if extra_dir.exists():
+        shutil.rmtree(str(extra_dir))
+    extra_tex_path = alt_dir_b / "secondary.png"
+    extra_tex_path.write_bytes(_make_alt_png_bytes())
+    extra_fix = build_identity_fixture()
+    extra_fix["attributes"]["surface"]["textures"]["mat_a"].append(
+        {"id": "albedo_a_secondary", "uv_set": "UVMap", "sha256": "4" * 64}
+    )
+    extra_usd = extra_dir / "source" / "mesh.usda"
+    write_usd_asset(
+        extra_fix,
+        extra_usd,
+        texture_files={"albedo_a": DEFAULT_GRID_TEXTURE_PATH, "albedo_a_secondary": extra_tex_path},
+    )
+    (extra_dir / "source" / "textures" / "secondary.png").unlink()
+    neg_unbound_meta = validate_usd_dependencies(extra_usd, root_dir=extra_dir)
+
+    unique_resolved_files = {item["relative_to_root"] for item in pos["resolved_assets"]}
     passed = (
         producer_absent
         and bytes_preserved
         and pos["passed"]
         and len(pos["layers"]) == 2
-        and len(pos["resolved_assets"]) == 1
+        and len(unique_resolved_files) == 1
+        and len(pos["composition_errors"]) == 0
         and neg_missing["stage_open"]
         and not neg_missing["passed"]
-        and len(neg_missing["missing_assets"]) == 1
+        and len(neg_missing["missing_assets"]) >= 1
         and neg_substituted["stage_open"]
         and not neg_substituted["passed"]
-        and len(neg_substituted["digest_mismatches"]) == 1
+        and len(neg_substituted["digest_mismatches"]) >= 1
         and restored["passed"]
         and not neg_absolute["passed"]
         and len(neg_absolute["absolute_dependencies"]) >= 1
         and lod_refused
         and "non-zero LOD" in lod_reason
+        and collision_refused
+        and not neg_broken_ref["passed"]
+        and len(neg_broken_ref["composition_errors"]) >= 1
+        and not neg_unbound_meta["passed"]
+        and len(neg_unbound_meta["missing_assets"]) >= 1
     )
     return {
         "producer_absent": producer_absent,
@@ -274,7 +333,10 @@ def _check_relocatable_dependencies(work_dir: Path, roundtrip: Dict[str, Any]) -
         "positive_fresh_process": {
             "passed": pos["passed"],
             "layers": len(pos["layers"]),
-            "resolved_assets": len(pos["resolved_assets"]),
+            "resolved_refs": len(pos["resolved_assets"]),
+            "unique_resolved_files": len(unique_resolved_files),
+            "unverified_assets": len(pos["unverified_assets"]),
+            "composition_errors": len(pos["composition_errors"]),
             "missing_assets": len(pos["missing_assets"]),
             "absolute_dependencies": len(pos["absolute_dependencies"]),
             "digest_mismatches": len(pos["digest_mismatches"]),
@@ -297,6 +359,17 @@ def _check_relocatable_dependencies(work_dir: Path, roundtrip: Dict[str, Any]) -
         "negative_nonzero_lod_writer_refusal": {
             "refused": lod_refused,
             "reason": lod_reason,
+        },
+        "negative_texture_filename_collision": {
+            "refused": collision_refused,
+        },
+        "negative_broken_reference_composition_error": {
+            "passed": neg_broken_ref["passed"],
+            "composition_errors": len(neg_broken_ref["composition_errors"]),
+        },
+        "negative_unbound_metadata_texture_missing": {
+            "passed": neg_unbound_meta["passed"],
+            "missing_assets": len(neg_unbound_meta["missing_assets"]),
         },
         "passed": passed,
     }
