@@ -1,0 +1,64 @@
+{
+  "schema_version": 1,
+  "description": "Exact IEEE-754 dyadic large-coordinate neighbor boundary fixture (r = 1/64 m, delta = 1/4096 m).",
+  "coordinate_space": "world",
+  "unit": "meters",
+  "radius_m": 0.015625,
+  "delta_m": 0.000244140625,
+  "cases": [
+    {
+      "name": "origin_x0",
+      "coordinate_frame_origin_m": [0.0, 0.0, 0.0],
+      "pairs": [
+        {
+          "label": "inside",
+          "a": { "id": 1, "position_m": [0.0, 0.0, 0.0] },
+          "b": { "id": 2, "position_m": [0.015380859375, 0.0, 0.0] },
+          "expected_norm_dist_sq": 0.968994140625,
+          "expected_neighbor": true
+        },
+        {
+          "label": "boundary",
+          "a": { "id": 3, "position_m": [0.0, 1.0, 0.0] },
+          "b": { "id": 4, "position_m": [0.015625, 1.0, 0.0] },
+          "expected_norm_dist_sq": 1.0,
+          "expected_neighbor": true
+        },
+        {
+          "label": "outside",
+          "a": { "id": 5, "position_m": [0.0, 2.0, 0.0] },
+          "b": { "id": 6, "position_m": [0.015869140625, 2.0, 0.0] },
+          "expected_norm_dist_sq": 1.031494140625,
+          "expected_neighbor": false
+        }
+      ]
+    },
+    {
+      "name": "large_x16384",
+      "coordinate_frame_origin_m": [16384.0, 0.0, 0.0],
+      "pairs": [
+        {
+          "label": "inside",
+          "a": { "id": 1, "position_m": [16384.0, 0.0, 0.0] },
+          "b": { "id": 2, "position_m": [16384.015380859375, 0.0, 0.0] },
+          "expected_norm_dist_sq": 0.968994140625,
+          "expected_neighbor": true
+        },
+        {
+          "label": "boundary",
+          "a": { "id": 3, "position_m": [16384.0, 1.0, 0.0] },
+          "b": { "id": 4, "position_m": [16384.015625, 1.0, 0.0] },
+          "expected_norm_dist_sq": 1.0,
+          "expected_neighbor": true
+        },
+        {
+          "label": "outside",
+          "a": { "id": 5, "position_m": [16384.0, 2.0, 0.0] },
+          "b": { "id": 6, "position_m": [16384.015869140625, 2.0, 0.0] },
+          "expected_norm_dist_sq": 1.031494140625,
+          "expected_neighbor": false
+        }
+      ]
+    }
+  ]
+}

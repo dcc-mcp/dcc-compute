@@ -212,6 +212,25 @@ impl NeighborCsr {
     }
 }
 
+/// Execution backend requested for neighbor inspection.
+/// GPU requests fail closed when the requested backend is unavailable rather than falling back.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ComputeBackend {
+    #[default]
+    Cpu,
+    GpuWgpu,
+}
+
+/// Floating-point precision mode for coordinate and distance evaluation.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PrecisionMode {
+    #[default]
+    F64,
+    F32Rebased,
+}
+
 /// Bounded inline transport request. One snapshot; no state or filesystem access in MCP.
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -224,6 +243,12 @@ pub struct NeighborRequest {
     pub particles: Vec<Particle>,
     pub query_ids: Vec<u32>,
     pub max_output_neighbors: u32,
+    #[serde(default)]
+    pub backend: ComputeBackend,
+    #[serde(default)]
+    pub precision: PrecisionMode,
+    #[serde(default)]
+    pub coordinate_frame_origin_m: [f64; 3],
 }
 #[derive(Serialize, Debug)]
 pub struct NeighborRow {
@@ -236,6 +261,9 @@ pub struct NeighborReport {
     pub revision: String,
     pub coordinate_space: String,
     pub unit: String,
+    pub backend: ComputeBackend,
+    pub precision: PrecisionMode,
+    pub coordinate_frame_origin_m: [f64; 3],
     pub radius_m: f64,
     pub particle_count: usize,
     pub occupied_cell_count: usize,
@@ -252,6 +280,20 @@ pub fn inspect_neighbors(r: NeighborRequest) -> Result<NeighborReport, String> {
     {
         return Err("schema 1, world coordinates in meters, and nonempty revision required".into());
     }
+    if r.backend != ComputeBackend::Cpu {
+        return Err(
+            "gpu_wgpu backend is unavailable in this build; refusing silent CPU fallback".into(),
+        );
+    }
+    if r.precision != PrecisionMode::F64 {
+        return Err(
+            "f32_rebased precision requires an available GPU backend; refusing silent precision change"
+                .into(),
+        );
+    }
+    if r.coordinate_frame_origin_m.iter().any(|x| !x.is_finite()) {
+        return Err("coordinate_frame_origin_m must be finite".into());
+    }
     if r.query_ids.is_empty() || r.query_ids.len() > 1000 || r.max_output_neighbors > 100_000 {
         return Err(
             "inline queries require 1..=1000 IDs and max_output_neighbors <= 100000".into(),
@@ -262,7 +304,25 @@ pub fn inspect_neighbors(r: NeighborRequest) -> Result<NeighborReport, String> {
     if sorted.windows(2).any(|x| x[0] == x[1]) {
         return Err("duplicate query id".into());
     }
-    let index = NeighborIndex::new(&r.particles, r.radius_m)?;
+    let origin = r.coordinate_frame_origin_m;
+    let rebased: Option<Vec<Particle>> = if origin != [0.0; 3] {
+        let mut out = Vec::with_capacity(r.particles.len());
+        for p in &r.particles {
+            let position_m = std::array::from_fn(|axis| p.position_m[axis] - origin[axis]);
+            if position_m.iter().any(|x| !x.is_finite()) {
+                return Err("rebased particle positions must be finite".into());
+            }
+            out.push(Particle {
+                id: p.id,
+                position_m,
+            });
+        }
+        Some(out)
+    } else {
+        None
+    };
+    let particles = rebased.as_deref().unwrap_or(&r.particles);
+    let index = NeighborIndex::new(particles, r.radius_m)?;
     let mut rows = Vec::with_capacity(r.query_ids.len());
     let mut directed = 0usize;
     let mut scratch = Vec::new();
@@ -282,6 +342,9 @@ pub fn inspect_neighbors(r: NeighborRequest) -> Result<NeighborReport, String> {
         revision: r.revision,
         coordinate_space: r.coordinate_space,
         unit: r.unit,
+        backend: ComputeBackend::Cpu,
+        precision: PrecisionMode::F64,
+        coordinate_frame_origin_m: origin,
         radius_m: r.radius_m,
         particle_count: index.particle_count(),
         occupied_cell_count: index.occupied_cell_count(),
