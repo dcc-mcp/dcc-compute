@@ -72,10 +72,14 @@ def dependencies(root, parent, version):
         if package["source"] is not None:
             if path.parts[0] != "vendor":
                 raise ValueError("Dependency was resolved outside the kit")
-            notices = sorted(f.relative_to(root).as_posix()
-                             for f in (root / path.parent).glob("LICENSE*") if f.is_file())
-            if not notices:
-                raise ValueError("Missing license files for " + package["name"])
+            notices = sorted({
+                f.relative_to(root).as_posix()
+                for pattern in ("LICENSE*", "COPYING*", "NOTICE*", "UNLICENSE*")
+                for f in (root / path.parent).glob(pattern)
+                if f.is_file()
+            })
+            if not notices and not package.get("license"):
+                raise ValueError("Missing license files and metadata for " + package["name"])
             vendors.append(dict(name=package["name"], version=package["version"],
                                 license=package["license"], notices=notices))
     return sorted(vendors, key=lambda p: (p["name"], p["version"]))
