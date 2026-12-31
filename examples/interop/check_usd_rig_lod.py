@@ -23,6 +23,7 @@ from usd_asset_io import (  # noqa: E402
     DEFAULT_GRID_TEXTURE_PATH,
     DEFAULT_GRID_TEXTURE_SHA256,
     AssetIoError,
+    file_sha256,
     run_cli_identity_solve,
     validate_usd_dependencies,
 )
@@ -44,14 +45,32 @@ def _eval_pose_and_morph_errors(
     ref_faces = [f["vertices"] for f in ref_req["object"]["faces"]]
     cand_faces = [f["vertices"] for f in cand_req["object"]["faces"]]
     morph_id = ref_req["attributes"]["morphs"][0]["id"] if ref_req["attributes"].get("morphs") else None
+    cand_poses = list(cand_req["attributes"]["skin"]["poses"])
     results: List[Dict[str, Any]] = []
-    all_ok = True
+    all_ok = len(cand_poses) == len(ref_req["attributes"]["skin"]["poses"])
     for pose in ref_req["attributes"]["skin"]["poses"]:
-        jw = pose["joint_world"]
+        ref_t = float(pose["time_s"])
+        matches = [cp for cp in cand_poses if abs(float(cp["time_s"]) - ref_t) <= 1e-6]
+        if len(matches) != 1:
+            all_ok = False
+            results.append({
+                "pose_id": pose["id"],
+                "objective": bool(pose["objective"]),
+                "morph_state": "pose_match",
+                "morph_weight": 0.0,
+                "max_m": float("inf"),
+                "mean_m": float("inf"),
+                "budget_m": budget_m,
+                "passed": False,
+                "error": "Candidate pose missing or ambiguous at time_s={}".format(ref_t),
+            })
+            continue
+        cand_jw = matches[0]["joint_world"]
+        ref_jw = pose["joint_world"]
         for m_label, m_weight in (("morph_0", 0.0), ("morph_half", 0.5), ("morph_full", 1.0)):
             mw = {morph_id: m_weight} if morph_id else {}
-            ref_pts = evaluate_lbs_points(ref_req, jw, mw)
-            cand_pts = evaluate_lbs_points(cand_req, jw, mw)
+            ref_pts = evaluate_lbs_points(ref_req, ref_jw, mw)
+            cand_pts = evaluate_lbs_points(cand_req, cand_jw, mw)
             stats = surface_deviation_m(ref_pts, ref_faces, cand_pts, cand_faces)
             passed = stats["max_m"] <= budget_m
             all_ok = all_ok and passed
@@ -128,15 +147,23 @@ def _check_blender_rig(
     tc = data.get("texture_check", {})
     tex_ok = bool(tc.get("has_image_texture") and tc.get("exists") and tc.get("under_consumer_root") and tc.get("digest_matches"))
     data["expected_faces"] = expected_faces
+    weights = data.get("weights", {})
     data["passed"] = bool(
         data.get("save_reopen_verified")
         and data.get("face_count") == expected_faces
         and data.get("has_armature")
         and data.get("has_armature_modifier")
         and not data.get("has_mesh_sequence_cache_modifier")
+        and data.get("has_armature_action")
+        and data.get("has_shape_key_action_on_import")
+        and weights.get("nontrivial_blended_vertices", 0) > 0
+        and weights.get("max_weight_sum_error", 1.0) <= 1e-5
         and data.get("bone_edit_verified")
         and data.get("shape_keys", {}).get("has_shape_keys")
         and data.get("shape_key_edit_verified")
+        and {"UVMap", "Lightmap"}.issubset(set(data.get("uv_layers", [])))
+        and {"mat_a", "mat_b"}.issubset(set(data.get("material_slots", [])))
+        and not data.get("unsupported_or_omitted")
         and tex_ok
     )
     return data
@@ -173,14 +200,24 @@ def _check_maya_rig(
     tc = data.get("texture_check", {})
     tex_ok = bool(tc.get("exists") and tc.get("under_consumer_root") and tc.get("digest_matches") and tc.get("connected_to"))
     data["expected_faces"] = expected_faces
+    sc = data.get("skin_cluster", {})
+    jk = data.get("joint_key_counts_on_import", {})
+    bk = data.get("blend_shape_key_counts_on_import", {})
     data["passed"] = bool(
         data.get("save_reopen_verified")
         and data.get("face_count") == expected_faces
         and len(data.get("joints", [])) >= 2
-        and data.get("skin_cluster", {}).get("has_skin_cluster")
+        and any(v > 0 for v in jk.values())
+        and sc.get("has_skin_cluster")
+        and sc.get("nontrivial_blended_vertices", 0) > 0
+        and sc.get("max_weight_sum_error") is not None
+        and sc.get("max_weight_sum_error", 1.0) <= 1e-5
         and data.get("joint_edit_verified")
         and data.get("blend_shape", {}).get("has_blend_shape")
+        and any(v > 0 for v in bk.values())
         and data.get("blend_shape_edit_verified")
+        and {"UVMap", "Lightmap"}.issubset(set(data.get("uv_sets", [])))
+        and not data.get("unsupported_or_omitted")
         and tex_ok
     )
     return data
@@ -220,6 +257,115 @@ def _check_negative_refusals(source_usd: Path, valid_report: Dict[str, Any], wor
         ),
     ]
     res = {k: v for k, v in cases}
+
+    # Same-path overwrite refusal must preserve source USD untouched.
+    src_sha_before = file_sha256(source_usd)
+    same_path_refused = False
+    same_path_reason = ""
+    try:
+        write_rigged_usd_result_layer(source_usd, valid_report, source_usd)
+    except AssetIoError as exc:
+        same_path_refused = True
+        same_path_reason = str(exc)
+    res["same_path_overwrite"] = {
+        "refused": same_path_refused,
+        "reason": same_path_reason,
+        "source_unchanged": file_sha256(source_usd) == src_sha_before,
+        "passed": same_path_refused and file_sha256(source_usd) == src_sha_before,
+    }
+
+    # Non-rigid animation pose refusal on write.
+    non_rigid_fixture = build_rigged_fixture()
+    non_rigid_fixture["attributes"]["skin"]["poses"][1]["joint_world"][0][0][0] = 2.0
+    nr_refused = False
+    nr_reason = ""
+    try:
+        write_rigged_usd_asset(non_rigid_fixture, neg_dir / "non_rigid_pose.usda")
+    except AssetIoError as exc:
+        nr_refused = True
+        nr_reason = str(exc)
+    res["non_rigid_pose_write"] = {
+        "refused": nr_refused,
+        "reason": nr_reason,
+        "passed": nr_refused and "non-rigid" in nr_reason.lower(),
+    }
+
+    # Empty normal_deltas must block stale inherited source normalOffsets.
+    no_nd_report = copy.deepcopy(valid_report)
+    no_nd_report["attributes"]["fields"]["morphs"][0]["normal_deltas"] = {}
+    no_nd_usd = neg_dir / "no_normal_deltas.usda"
+    write_rigged_usd_result_layer(source_usd, no_nd_report, no_nd_usd)
+    no_nd_req, _ = read_rigged_usd_snapshot(no_nd_usd)
+    res["blocked_stale_normal_offsets"] = {
+        "normal_deltas_empty": len(no_nd_req["attributes"]["morphs"][0]["normal_deltas"]) == 0,
+        "passed": len(no_nd_req["attributes"]["morphs"][0]["normal_deltas"]) == 0,
+    }
+
+    # Non-meter (centimeters) stage round-trip consistency check.
+    cm_fixture = build_rigged_fixture()
+    cm_fixture["unit"] = "centimeters"
+    cm_src = neg_dir / "cm_source.usda"
+    write_rigged_usd_asset(cm_fixture, cm_src)
+    cm_req, _ = read_rigged_usd_snapshot(cm_src)
+    cm_layer = neg_dir / "cm_result.usda"
+    write_rigged_usd_result_layer(cm_src, valid_report, cm_layer)
+    cm_reopened, _ = read_rigged_usd_snapshot(cm_layer)
+    cm_pt_err = abs(cm_req["object"]["vertices"][0]["position"][0] - valid_report["object"]["vertices"][0]["position"][0])
+    cm_layer_pt_err = abs(cm_reopened["object"]["vertices"][0]["position"][0] - valid_report["object"]["vertices"][0]["position"][0])
+    cm_bind_err = abs(cm_req["attributes"]["skin"]["joints"][0]["bind"][0][3] - cm_fixture["attributes"]["skin"]["joints"][0]["bind"][0][3])
+    cm_ok = max(cm_layer_pt_err, cm_bind_err) < 1e-4
+    res["centimeters_unit_roundtrip"] = {
+        "source_x_err_m": round(cm_pt_err, 6),
+        "result_layer_x_err_m": round(cm_layer_pt_err, 6),
+        "bind_tx_err_m": round(cm_bind_err, 6),
+        "passed": cm_ok,
+    }
+
+    # Fail-closed checks for unsupported UsdSkel semantics via raw USD edits.
+    from pxr import Gf, Usd, UsdSkel  # type: ignore
+
+    def _expect_raw_usd_refusal(label: str, mutator_fn: Any, substr: str) -> None:
+        raw_path = neg_dir / "{}.usda".format(label)
+        shutil.copy2(str(source_usd), str(raw_path))
+        st = Usd.Stage.Open(str(raw_path))
+        mutator_fn(st)
+        st.GetRootLayer().Save()
+        refused = False
+        reason = ""
+        try:
+            read_rigged_usd_snapshot(raw_path)
+        except AssetIoError as exc:
+            refused = True
+            reason = str(exc)
+        res[label] = {
+            "refused": refused,
+            "reason": reason,
+            "passed": refused and substr.lower() in reason.lower(),
+        }
+
+    _expect_raw_usd_refusal(
+        "unsupported_dual_quaternion_skin",
+        lambda st: UsdSkel.BindingAPI(st.GetPrimAtPath("/World/Rig/rigged_strip")).CreateSkinningMethodAttr().Set("dualQuaternion"),
+        "skinningmethod",
+    )
+    _expect_raw_usd_refusal(
+        "non_identity_geom_bind_transform",
+        lambda st: UsdSkel.BindingAPI(st.GetPrimAtPath("/World/Rig/rigged_strip")).CreateGeomBindTransformAttr().Set(
+            Gf.Matrix4d(1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.5, 0.0, 0.0, 1.0)
+        ),
+        "geombindtransform",
+    )
+    _expect_raw_usd_refusal(
+        "blend_shape_sparse_point_indices",
+        lambda st: UsdSkel.BlendShape(st.GetPrimAtPath("/World/Rig/rigged_strip/bend_bulge")).CreatePointIndicesAttr().Set([0, 1]),
+        "pointindices",
+    )
+    _expect_raw_usd_refusal(
+        "blend_shape_inbetween",
+        lambda st: UsdSkel.BlendShape(st.GetPrimAtPath("/World/Rig/rigged_strip/bend_bulge")).CreateInbetween("mid").SetOffsets([Gf.Vec3f(0.0, 0.0, 0.01)] * len(valid_report["object"]["vertices"])),
+        "inbetween",
+    )
+
     return {"cases": res, "passed": all(v["passed"] for v in res.values())}
 
 

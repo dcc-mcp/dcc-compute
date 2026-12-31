@@ -745,7 +745,10 @@ def write_rigged_usd_asset(
     # Skeleton
     skeleton = UsdSkel.Skeleton.Define(stage, "/World/Rig/Skeleton")
     skeleton.CreateJointsAttr().Set(joint_paths)
-    bind_matrices = [mat3x4_to_usd_matrix4d(j["bind"], Gf) for j in joints]
+    def _scale_mat_trans(m: Sequence[Sequence[float]], scale: float) -> List[List[float]]:
+        return [[m[r][0], m[r][1], m[r][2], m[r][3] / scale] for r in range(3)]
+
+    bind_matrices = [mat3x4_to_usd_matrix4d(_scale_mat_trans(j["bind"], meters_per_unit), Gf) for j in joints]
     rest_matrices = []
     for i, j in enumerate(joints):
         if j["parent"] is None:
@@ -753,7 +756,7 @@ def write_rigged_usd_asset(
         else:
             p_idx = joint_idx_by_id[j["parent"]]
             local_m = mat3x4_mul(joints[p_idx]["inverse_bind"], j["bind"])
-        rest_matrices.append(mat3x4_to_usd_matrix4d(local_m, Gf))
+        rest_matrices.append(mat3x4_to_usd_matrix4d(_scale_mat_trans(local_m, meters_per_unit), Gf))
     skeleton.CreateBindTransformsAttr().Set(bind_matrices)
     skeleton.CreateRestTransformsAttr().Set(rest_matrices)
 
@@ -768,6 +771,23 @@ def write_rigged_usd_asset(
     s_attr = anim.CreateScalesAttr()
     bsw_attr = anim.CreateBlendShapeWeightsAttr() if bs_ids else None
 
+    # Validate pose count and rigid joint_world matrices before authoring
+    for pose in poses:
+        jw = pose.get("joint_world")
+        if not isinstance(jw, list) or len(jw) != len(joints):
+            raise AssetIoError(
+                "Pose {!r} joint_world count mismatch (expected {}, got {}).".format(
+                    pose.get("id", "unknown"), len(joints), len(jw) if isinstance(jw, list) else type(jw).__name__
+                )
+            )
+        for j_idx, mat in enumerate(jw):
+            if not is_rigid_transform(mat, 1e-6):
+                raise AssetIoError(
+                    "Non-rigid joint_world transform refused on pose {!r}, joint {!r}.".format(
+                        pose.get("id", "unknown"), joints[j_idx]["id"]
+                    )
+                )
+
     for pose in poses:
         tc = float(pose["time_s"]) * fps
         trans_list = []
@@ -781,7 +801,7 @@ def write_rigged_usd_asset(
                 p_inv = mat3x4_rigid_inverse(pose["joint_world"][p_idx])
                 local_m = mat3x4_mul(p_inv, pose["joint_world"][i])
             tr, qf, sc = _mat3x4_to_quatf_and_translation(local_m, Gf)
-            trans_list.append(tr)
+            trans_list.append(Gf.Vec3f(tr[0] / meters_per_unit, tr[1] / meters_per_unit, tr[2] / meters_per_unit))
             rot_list.append(qf)
             scale_list.append(sc)
         t_attr.Set(trans_list, tc)
@@ -813,7 +833,14 @@ def write_rigged_usd_asset(
 
     vertex_ids = [v["id"] for v in obj["vertices"]]
     face_ids = [f["id"] for f in obj["faces"]]
-    usd_mesh.GetPointsAttr().Set([Gf.Vec3f(*v["position"]) for v in obj["vertices"]])
+    usd_mesh.GetPointsAttr().Set([
+        Gf.Vec3f(
+            float(v["position"][0]) / meters_per_unit,
+            float(v["position"][1]) / meters_per_unit,
+            float(v["position"][2]) / meters_per_unit,
+        )
+        for v in obj["vertices"]
+    ])
     usd_mesh.GetFaceVertexCountsAttr().Set([len(f["vertices"]) for f in obj["faces"]])
     usd_mesh.GetFaceVertexIndicesAttr().Set([idx for f in obj["faces"] for idx in f["vertices"]])
 
@@ -869,7 +896,11 @@ def write_rigged_usd_asset(
             bs_path = "{}/{}".format(mesh_path, shape["id"])
             bs_prim = UsdSkel.BlendShape.Define(stage, bs_path)
             offsets = [
-                Gf.Vec3f(*(shape["offsets_m"].get(vid, [0.0, 0.0, 0.0])))
+                Gf.Vec3f(
+                    float(shape["offsets_m"].get(vid, [0.0, 0.0, 0.0])[0]) / meters_per_unit,
+                    float(shape["offsets_m"].get(vid, [0.0, 0.0, 0.0])[1]) / meters_per_unit,
+                    float(shape["offsets_m"].get(vid, [0.0, 0.0, 0.0])[2]) / meters_per_unit,
+                )
                 for vid in vertex_ids
             ]
             bs_prim.CreateOffsetsAttr().Set(offsets)
@@ -976,8 +1007,14 @@ def _find_single_mesh_and_skel(stage: Any, UsdGeom: Any, UsdSkel: Any) -> Tuple[
         raise AssetIoError("Expected exactly 1 UsdSkel.Skeleton, found {}.".format(len(skels)))
     mesh_prim = meshes[0]
     binding = UsdSkel.BindingAPI(mesh_prim)
-    anim_targets = list(binding.GetAnimationSourceRel().GetTargets() or [])
-    anim_prim = stage.GetPrimAtPath(anim_targets[0]) if anim_targets else None
+    anim_prim = None
+    if hasattr(binding, "GetInheritedAnimationSource"):
+        inherited = binding.GetInheritedAnimationSource()
+        if inherited and inherited.IsValid():
+            anim_prim = inherited
+    if anim_prim is None:
+        anim_targets = list(binding.GetAnimationSourceRel().GetTargets() or [])
+        anim_prim = stage.GetPrimAtPath(anim_targets[0]) if anim_targets else None
     return mesh_prim, skels[0], anim_prim
 
 
@@ -1031,6 +1068,9 @@ def read_rigged_usd_snapshot(usd_path: Path) -> Tuple[Dict[str, Any], Dict[str, 
             parent_id = None
         seen_paths[jp_str] = jid
         bind_3x4 = usd_matrix4d_to_mat3x4(bm)
+        # Convert bind translation from stage units into meters
+        for r in range(3):
+            bind_3x4[r][3] *= meters_per_unit
         if not is_rigid_transform(bind_3x4, 1e-6):
             raise AssetIoError("Non-rigid bindTransform refused on joint {!r}.".format(jid))
         inv_3x4 = mat3x4_rigid_inverse(bind_3x4)
@@ -1041,8 +1081,41 @@ def read_rigged_usd_snapshot(usd_path: Path) -> Tuple[Dict[str, Any], Dict[str, 
             "inverse_bind": inv_3x4,
         })
 
-    # Read skin weights
+    # Fail closed on unsupported skinningMethod, custom mesh joint palette, or non-identity geomBindTransform
     mesh_binding = UsdSkel.BindingAPI(mesh_prim)
+    skin_method_attr = mesh_binding.GetSkinningMethodAttr()
+    if skin_method_attr and skin_method_attr.HasAuthoredValue():
+        method = str(skin_method_attr.Get())
+        if method != "classicLinear":
+            raise AssetIoError("Unsupported skinningMethod {!r}; only 'classicLinear' is supported.".format(method))
+
+    geom_bind_attr = mesh_binding.GetGeomBindTransformAttr()
+    if geom_bind_attr and geom_bind_attr.HasAuthoredValue():
+        gb_mat = usd_matrix4d_to_mat3x4(geom_bind_attr.Get())
+        id_mat = mat3x4_identity()
+        gb_err = max(abs(gb_mat[r][c] - id_mat[r][c]) for r in range(3) for c in range(4))
+        if gb_err > 1e-6:
+            raise AssetIoError(
+                "Non-identity skel:geomBindTransform refused (max delta={:.3e}).".format(gb_err)
+            )
+
+    mesh_xform = UsdGeom.Xformable(mesh_prim).ComputeLocalToWorldTransform(Usd.TimeCode.Default())
+    mesh_det = float(mesh_xform.GetDeterminant())
+    if not math.isfinite(mesh_det) or mesh_det <= 0.0:
+        raise AssetIoError("Negative or zero mesh transform determinant refused ({}).".format(mesh_det))
+
+    mesh_joints_attr = mesh_binding.GetJointsAttr()
+    if mesh_joints_attr and mesh_joints_attr.HasAuthoredValue():
+        mesh_joint_paths = [str(jp) for jp in (mesh_joints_attr.Get() or [])]
+        skel_joint_paths = [str(jp) for jp in joint_paths]
+        if mesh_joint_paths != skel_joint_paths:
+            raise AssetIoError(
+                "Custom mesh skel:joints palette {} does not match skeleton joints {}; refusing remap.".format(
+                    mesh_joint_paths, skel_joint_paths
+                )
+            )
+
+    # Read skin weights (flatten indexed primvars cleanly)
     ji_pv = mesh_binding.GetJointIndicesPrimvar()
     jw_pv = mesh_binding.GetJointWeightsPrimvar()
     if not ji_pv or not jw_pv:
@@ -1050,8 +1123,8 @@ def read_rigged_usd_snapshot(usd_path: Path) -> Tuple[Dict[str, Any], Dict[str, 
     elem_size = int(ji_pv.GetElementSize())
     if elem_size < 1 or int(jw_pv.GetElementSize()) != elem_size:
         raise AssetIoError("Invalid or mismatched jointIndices/jointWeights elementSize.")
-    ji_vals = list(ji_pv.Get() or [])
-    jw_vals = list(jw_pv.Get() or [])
+    ji_vals = list(ji_pv.ComputeFlattened() or [])
+    jw_vals = list(jw_pv.ComputeFlattened() or [])
     expected_len = len(raw_points) * elem_size
     if len(ji_vals) != expected_len or len(jw_vals) != expected_len:
         raise AssetIoError("Skin weight primvar length mismatch.")
@@ -1082,6 +1155,16 @@ def read_rigged_usd_snapshot(usd_path: Path) -> Tuple[Dict[str, Any], Dict[str, 
     time_codes: List[float] = []
     if anim_prim and anim_prim.IsValid():
         anim = UsdSkel.Animation(anim_prim)
+        skel_joint_paths = [str(jp) for jp in joint_paths]
+        anim_joints_attr = anim.GetJointsAttr()
+        if anim_joints_attr and anim_joints_attr.HasAuthoredValue():
+            anim_joint_paths = [str(jp) for jp in (anim_joints_attr.Get() or [])]
+            if anim_joint_paths != skel_joint_paths:
+                raise AssetIoError(
+                    "Animation joints {} do not match skeleton joints {}; refusing remap.".format(
+                        anim_joint_paths, skel_joint_paths
+                    )
+                )
         clips_raw = anim_prim.GetCustomDataByKey("dcc_compute:clips")
         if clips_raw:
             clips = json.loads(clips_raw)
@@ -1091,15 +1174,29 @@ def read_rigged_usd_snapshot(usd_path: Path) -> Tuple[Dict[str, Any], Dict[str, 
         r_attr = anim.GetRotationsAttr()
         s_attr = anim.GetScalesAttr()
         bsw_attr = anim.GetBlendShapeWeightsAttr()
-        time_codes = sorted(float(tc) for tc in (t_attr.GetTimeSamples() or []))
+        tc_set = set()
+        for attr in (t_attr, r_attr, s_attr, bsw_attr):
+            if attr and attr.HasAuthoredValue():
+                for tc_val in (attr.GetTimeSamples() or []):
+                    tc_set.add(float(tc_val))
+        time_codes = sorted(tc_set)
         joint_idx_by_id = {j["id"]: i for i, j in enumerate(joints)}
         for idx, tc in enumerate(time_codes):
             tr_vals = list(t_attr.Get(tc) or [])
             rt_vals = list(r_attr.Get(tc) or [])
             sc_vals = list(s_attr.Get(tc) or [])
+            if len(tr_vals) != len(joints) or len(rt_vals) != len(joints) or len(sc_vals) != len(joints):
+                raise AssetIoError(
+                    "Animation TRS sample count mismatch at timeCode {}.".format(tc)
+                )
             world_mats: List[List[List[float]]] = []
             for j_i, j in enumerate(joints):
-                local_m = _usd_trs_to_mat3x4(tr_vals[j_i], rt_vals[j_i], sc_vals[j_i], Gf)
+                tr_m = [
+                    float(tr_vals[j_i][0]) * meters_per_unit,
+                    float(tr_vals[j_i][1]) * meters_per_unit,
+                    float(tr_vals[j_i][2]) * meters_per_unit,
+                ]
+                local_m = _usd_trs_to_mat3x4(tr_m, rt_vals[j_i], sc_vals[j_i], Gf)
                 if j["parent"] is None:
                     world_mats.append(local_m)
                 else:
@@ -1128,6 +1225,19 @@ def read_rigged_usd_snapshot(usd_path: Path) -> Tuple[Dict[str, Any], Dict[str, 
         if not bs_prim or not bs_prim.IsValid():
             raise AssetIoError("Missing BlendShape target prim {!r}.".format(str(bs_path)))
         bs = UsdSkel.BlendShape(bs_prim)
+        if hasattr(bs, "GetInbetweens"):
+            inbetweens = list(bs.GetInbetweens() or [])
+            if inbetweens:
+                raise AssetIoError(
+                    "BlendShape {!r} has authored inbetweens; refusing unsupported morph semantics.".format(str(bs_name))
+                )
+        pi_attr = bs.GetPointIndicesAttr()
+        if pi_attr and pi_attr.HasAuthoredValue():
+            raw_pi = list(pi_attr.Get() or [])
+            if raw_pi:
+                raise AssetIoError(
+                    "BlendShape {!r} uses sparse pointIndices; refusing unsupported morph encoding.".format(str(bs_name))
+                )
         raw_offsets = list(bs.GetOffsetsAttr().Get() or [])
         if len(raw_offsets) != len(vertex_ids):
             raise AssetIoError("BlendShape {!r} offsets length mismatch.".format(str(bs_name)))
@@ -1146,13 +1256,15 @@ def read_rigged_usd_snapshot(usd_path: Path) -> Tuple[Dict[str, Any], Dict[str, 
                 nd = [float(raw_noffs[v_idx][c]) for c in range(3)]
                 if any(abs(x) > 1e-8 for x in nd):
                     normal_deltas[vid] = nd
+        raw_max_dev = bs_prim.GetCustomDataByKey("dcc_compute:max_deviation_m")
+        raw_weight = bs_prim.GetCustomDataByKey("dcc_compute:weight")
         morphs.append({
             "id": str(bs_name),
             "component_id": str(bs_prim.GetCustomDataByKey("dcc_compute:component_id") or mesh_prim.GetName()),
             "offsets_m": offsets_m,
             "normal_deltas": normal_deltas,
-            "max_deviation_m": float(bs_prim.GetCustomDataByKey("dcc_compute:max_deviation_m") or 0.05),
-            "weight": float(bs_prim.GetCustomDataByKey("dcc_compute:weight") or 1.0),
+            "max_deviation_m": 0.05 if raw_max_dev is None else float(raw_max_dev),
+            "weight": 1.0 if raw_weight is None else float(raw_weight),
         })
 
     # Read surface primvars
@@ -1398,16 +1510,22 @@ def write_rigged_usd_result_layer(
             raise AssetIoError("Unknown material {!r} on output face {!r}.".format(mat_id, fid))
         by_material[mat_id].append(f_idx)
 
-    # Create non-mutating sublayer
+    # Create non-mutating sublayer (never overwrite/unlink the immutable source)
+    if output_layer_path == source_path:
+        raise AssetIoError("Result layer path must not equal source USD path: {}".format(source_path))
     output_layer_path.parent.mkdir(parents=True, exist_ok=True)
     if output_layer_path.exists():
         output_layer_path.unlink()
     rel_sublayer = _relative_posix_asset_path(output_layer_path.parent, source_path)
 
+    source_meters_per_unit = float(UsdGeom.GetStageMetersPerUnit(source_stage))
+    if not math.isfinite(source_meters_per_unit) or source_meters_per_unit <= 0.0:
+        raise AssetIoError("Missing or invalid metersPerUnit on source USD stage.")
+
     stage = Usd.Stage.CreateNew(str(output_layer_path))
     root_layer = stage.GetRootLayer()
     root_layer.subLayerPaths.append(rel_sublayer)
-    UsdGeom.SetStageMetersPerUnit(stage, float(UsdGeom.GetStageMetersPerUnit(source_stage)))
+    UsdGeom.SetStageMetersPerUnit(stage, source_meters_per_unit)
     UsdGeom.SetStageUpAxis(stage, UsdGeom.GetStageUpAxis(source_stage))
     stage.SetTimeCodesPerSecond(source_stage.GetTimeCodesPerSecond())
     stage.SetFramesPerSecond(source_stage.GetFramesPerSecond())
@@ -1420,7 +1538,14 @@ def write_rigged_usd_result_layer(
 
     mesh_prim = stage.OverridePrim(str(source_mesh_prim.GetPath()))
     usd_mesh = UsdGeom.Mesh(mesh_prim)
-    usd_mesh.GetPointsAttr().Set([Gf.Vec3f(*v["position"]) for v in vertices])
+    usd_mesh.GetPointsAttr().Set([
+        Gf.Vec3f(
+            float(v["position"][0]) / source_meters_per_unit,
+            float(v["position"][1]) / source_meters_per_unit,
+            float(v["position"][2]) / source_meters_per_unit,
+        )
+        for v in vertices
+    ])
 
     if is_nonzero_lod:
         usd_mesh.GetFaceVertexCountsAttr().Set([3] * after_faces)
@@ -1465,20 +1590,29 @@ def write_rigged_usd_result_layer(
         jw_pv.SetInterpolation(UsdGeom.Tokens.vertex)
         jw_pv.Set(jw_flat)
 
-        # Reauthor editable BlendShape offsets & normalOffsets matching output topology
+        # Reauthor editable dense BlendShape offsets & normalOffsets matching output topology.
+        # Block any inherited sparse pointIndices and stale-length normalOffsets.
         for bs_name, bs_target in zip(src_bs_names, src_bs_targets):
             shape = morph_by_id[bs_name]
             bs_prim = stage.OverridePrim(str(bs_target))
             bs = UsdSkel.BlendShape(bs_prim)
+            bs.CreatePointIndicesAttr().Block()
             bs.GetOffsetsAttr().Set([
-                Gf.Vec3f(*(shape["offsets_m"].get(vid, [0.0, 0.0, 0.0])))
+                Gf.Vec3f(
+                    float(shape["offsets_m"].get(vid, [0.0, 0.0, 0.0])[0]) / source_meters_per_unit,
+                    float(shape["offsets_m"].get(vid, [0.0, 0.0, 0.0])[1]) / source_meters_per_unit,
+                    float(shape["offsets_m"].get(vid, [0.0, 0.0, 0.0])[2]) / source_meters_per_unit,
+                )
                 for vid in vertex_ids
             ])
-            if shape.get("normal_deltas"):
+            n_deltas = shape.get("normal_deltas")
+            if n_deltas:
                 bs.GetNormalOffsetsAttr().Set([
-                    Gf.Vec3f(*(shape["normal_deltas"].get(vid, [0.0, 0.0, 0.0])))
+                    Gf.Vec3f(*(n_deltas.get(vid, [0.0, 0.0, 0.0])))
                     for vid in vertex_ids
                 ])
+            else:
+                bs.CreateNormalOffsetsAttr().Block()
 
     mesh_prim.SetCustomDataByKey("dcc_compute:writer_mode", writer_mode)
     mesh_prim.SetCustomDataByKey("dcc_compute:source_sha256", source_sha_before)
