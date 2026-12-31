@@ -18,14 +18,18 @@ use crate::renderer::{
     validate_job, Camera, CameraProjection, LightKind, MaterialModel, OutputPassKind, RenderJob,
     RenderReceipt, RenderStatus, COLOR_SPACE_SCENE_LINEAR, SCHEMA_VERSION,
 };
-use crate::{Frame, Metadata};
-use std::collections::{BTreeMap, HashMap};
+use crate::{id as is_valid_id, Frame, Metadata};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::f64::consts::PI;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const EPS_COS: f64 = 1e-6;
 const MIN_ALPHA: f64 = 1e-4;
-const EPS_RAY_BASE: f64 = 1e-4;
+const EPS_RAY_MIN: f64 = 1e-7;
+const EPS_RAY_REL: f64 = 1e-9;
+const MAX_FRAME_PIXELS: usize = 262_144;
+const MAX_FRAME_CHANNELS: usize = 32;
+const MAX_FRAME_ELEMENTS: usize = 1_048_576;
 const INV_PI: f64 = 1.0 / PI;
 const FOUR_PI: f64 = 4.0 * PI;
 const INV_FOUR_PI: f64 = 1.0 / FOUR_PI;
@@ -292,7 +296,24 @@ impl Mat4 {
             - m[8] * m[2] * m[5];
 
         let det = m[0] * inv[0] + m[1] * inv[4] + m[2] * inv[8] + m[3] * inv[12];
-        if !det.is_finite() || det.abs() < 1e-18 {
+        let is_affine = m[3] == 0.0 && m[7] == 0.0 && m[11] == 0.0;
+        let det_scale = if is_affine {
+            let c0 = Vec3::new(m[0], m[1], m[2]).length();
+            let c1 = Vec3::new(m[4], m[5], m[6]).length();
+            let c2 = Vec3::new(m[8], m[9], m[10]).length();
+            c0 * c1 * c2 * m[15].abs()
+        } else {
+            let c0 = (m[0] * m[0] + m[1] * m[1] + m[2] * m[2] + m[3] * m[3]).sqrt();
+            let c1 = (m[4] * m[4] + m[5] * m[5] + m[6] * m[6] + m[7] * m[7]).sqrt();
+            let c2 = (m[8] * m[8] + m[9] * m[9] + m[10] * m[10] + m[11] * m[11]).sqrt();
+            let c3 = (m[12] * m[12] + m[13] * m[13] + m[14] * m[14] + m[15] * m[15]).sqrt();
+            c0 * c1 * c2 * c3
+        };
+        if !det.is_finite()
+            || !det_scale.is_finite()
+            || det_scale == 0.0
+            || det.abs() <= 1e-12 * det_scale
+        {
             return Err(format!("singular or non-invertible transform in {label}"));
         }
         let inv_det = 1.0 / det;
@@ -398,9 +419,23 @@ fn mix64(mut z: u64) -> u64 {
 }
 
 #[inline]
+fn ray_epsilon(p: Vec3) -> f64 {
+    (p.abs_max() * EPS_RAY_REL).max(EPS_RAY_MIN)
+}
+
+#[inline]
 fn offset_origin(p: Vec3, n: Vec3) -> Vec3 {
-    let eps = EPS_RAY_BASE * (1.0 + p.abs_max());
-    p.add(n.scale(eps))
+    p.add(n.scale(ray_epsilon(p)))
+}
+
+#[inline]
+fn check_deadline(deadline: Option<Instant>) -> Result<(), String> {
+    if let Some(d) = deadline {
+        if Instant::now() >= d {
+            return Err("render exceeded job budget timeout_ms".into());
+        }
+    }
+    Ok(())
 }
 
 #[inline]
@@ -478,9 +513,9 @@ pub struct BsdfEval {
 pub fn evaluate_bsdf(model: &MaterialModel, wo: [f64; 3], wi: [f64; 3]) -> BsdfEval {
     let wo_v = Vec3::from_array(wo).normalize();
     let wi_v = Vec3::from_array(wi).normalize();
-    let (f, pdf) = bsdf_eval_pdf(model, wo_v, wi_v);
+    let (f_diff, f_spec, pdf) = bsdf_eval_pdf(model, wo_v, wi_v);
     BsdfEval {
-        f: f.to_array(),
+        f: f_diff.add(f_spec).to_array(),
         pdf,
     }
 }
@@ -502,7 +537,7 @@ pub fn estimate_directional_albedo(
     for _ in 0..samples {
         if let Some(s) = bsdf_sample(model, wo, &mut rng) {
             if s.pdf > 0.0 && s.wi.z > 0.0 {
-                let w = s.f.scale(s.wi.z / s.pdf);
+                let w = s.f_total().scale(s.wi.z / s.pdf);
                 if w.is_finite() {
                     sum = sum.add(w);
                 }
@@ -522,9 +557,16 @@ pub fn estimate_directional_albedo(
 
 struct BsdfSample {
     wi: Vec3,
-    f: Vec3,
+    f_diff: Vec3,
+    f_spec: Vec3,
     pdf: f64,
-    is_diffuse: bool,
+}
+
+impl BsdfSample {
+    #[inline]
+    fn f_total(&self) -> Vec3 {
+        self.f_diff.add(self.f_spec)
+    }
 }
 
 #[inline]
@@ -613,15 +655,15 @@ fn specular_pick_prob(diffuse_color: Vec3, f0: Vec3, n_dot_v: f64) -> f64 {
     }
 }
 
-fn bsdf_eval_pdf(model: &MaterialModel, wo: Vec3, wi: Vec3) -> (Vec3, f64) {
+fn bsdf_eval_pdf(model: &MaterialModel, wo: Vec3, wi: Vec3) -> (Vec3, Vec3, f64) {
     if wo.z <= 0.0 || wi.z <= 0.0 {
-        return (Vec3::ZERO, 0.0);
+        return (Vec3::ZERO, Vec3::ZERO, 0.0);
     }
     match *model {
         MaterialModel::Lambert { albedo } => {
-            let f = Vec3::from_array(albedo).scale(INV_PI);
+            let f_diff = Vec3::from_array(albedo).scale(INV_PI);
             let pdf = wi.z * INV_PI;
-            (f, pdf)
+            (f_diff, Vec3::ZERO, pdf)
         }
         MaterialModel::GgxMetallicRoughness {
             base_color,
@@ -634,7 +676,7 @@ fn bsdf_eval_pdf(model: &MaterialModel, wo: Vec3, wi: Vec3) -> (Vec3, f64) {
             let n_dot_l = wi.z.max(EPS_COS);
             let h = wo.add(wi).normalize();
             if h.z <= 0.0 || h.is_zero() {
-                return (Vec3::ZERO, 0.0);
+                return (Vec3::ZERO, Vec3::ZERO, 0.0);
             }
             let n_dot_h = h.z.clamp(EPS_COS, 1.0);
             let v_dot_h = wo.dot(h).clamp(EPS_COS, 1.0);
@@ -655,11 +697,10 @@ fn bsdf_eval_pdf(model: &MaterialModel, wo: Vec3, wi: Vec3) -> (Vec3, f64) {
             let pdf_spec = (d * g1_v) / (4.0 * n_dot_v).max(1e-30);
             let pdf_diff = wi.z * INV_PI;
             let pdf = p_spec * pdf_spec + (1.0 - p_spec) * pdf_diff;
-            let f = f_spec.add(f_diff);
-            if f.is_finite() && pdf.is_finite() {
-                (f, pdf)
+            if f_diff.is_finite() && f_spec.is_finite() && pdf.is_finite() {
+                (f_diff, f_spec, pdf)
             } else {
-                (Vec3::ZERO, 0.0)
+                (Vec3::ZERO, Vec3::ZERO, 0.0)
             }
         }
     }
@@ -675,13 +716,13 @@ fn bsdf_sample(model: &MaterialModel, wo: Vec3, rng: &mut Rng) -> Option<BsdfSam
             if wi.z <= 0.0 {
                 return None;
             }
-            let f = Vec3::from_array(albedo).scale(INV_PI);
+            let f_diff = Vec3::from_array(albedo).scale(INV_PI);
             let pdf = wi.z * INV_PI;
             Some(BsdfSample {
                 wi,
-                f,
+                f_diff,
+                f_spec: Vec3::ZERO,
                 pdf,
-                is_diffuse: true,
             })
         }
         MaterialModel::GgxMetallicRoughness {
@@ -707,15 +748,15 @@ fn bsdf_sample(model: &MaterialModel, wo: Vec3, rng: &mut Rng) -> Option<BsdfSam
             if wi.z <= 0.0 {
                 return None;
             }
-            let (f, pdf) = bsdf_eval_pdf(model, wo, wi);
-            if pdf <= 0.0 || !f.is_finite() || !pdf.is_finite() {
+            let (f_diff, f_spec, pdf) = bsdf_eval_pdf(model, wo, wi);
+            if pdf <= 0.0 || !f_diff.is_finite() || !f_spec.is_finite() || !pdf.is_finite() {
                 return None;
             }
             Some(BsdfSample {
                 wi,
-                f,
+                f_diff,
+                f_spec,
                 pdf,
-                is_diffuse: !pick_spec,
             })
         }
     }
@@ -926,9 +967,16 @@ impl Bvh {
         }
         let mut stack = [0usize; MAX_BVH_STACK];
         let mut sp = 1usize;
-        while sp > 0 {
+        let mut overflow: Option<Vec<usize>> = None;
+        while let Some(node_idx) = if let Some(ref mut ov) = overflow {
+            ov.pop()
+        } else if sp > 0 {
             sp -= 1;
-            let node = &self.nodes[stack[sp]];
+            Some(stack[sp])
+        } else {
+            None
+        } {
+            let node = &self.nodes[node_idx];
             if !node.bounds.intersect(ray, t_min, t_max) {
                 continue;
             }
@@ -938,10 +986,19 @@ impl Bvh {
                 {
                     on_prim(prim_idx, &mut t_max);
                 }
+            } else if let Some(ref mut ov) = overflow {
+                ov.push(node.left_or_first);
+                ov.push(node.left_or_first + 1);
             } else if sp + 2 <= MAX_BVH_STACK {
                 stack[sp] = node.left_or_first;
                 stack[sp + 1] = node.left_or_first + 1;
                 sp += 2;
+            } else {
+                let mut ov = Vec::with_capacity(sp + 16);
+                ov.extend_from_slice(&stack[..sp]);
+                ov.push(node.left_or_first);
+                ov.push(node.left_or_first + 1);
+                overflow = Some(ov);
             }
         }
     }
@@ -955,9 +1012,16 @@ impl Bvh {
         }
         let mut stack = [0usize; MAX_BVH_STACK];
         let mut sp = 1usize;
-        while sp > 0 {
+        let mut overflow: Option<Vec<usize>> = None;
+        while let Some(node_idx) = if let Some(ref mut ov) = overflow {
+            ov.pop()
+        } else if sp > 0 {
             sp -= 1;
-            let node = &self.nodes[stack[sp]];
+            Some(stack[sp])
+        } else {
+            None
+        } {
+            let node = &self.nodes[node_idx];
             if !node.bounds.intersect(ray, t_min, t_max) {
                 continue;
             }
@@ -969,10 +1033,19 @@ impl Bvh {
                         return true;
                     }
                 }
+            } else if let Some(ref mut ov) = overflow {
+                ov.push(node.left_or_first);
+                ov.push(node.left_or_first + 1);
             } else if sp + 2 <= MAX_BVH_STACK {
                 stack[sp] = node.left_or_first;
                 stack[sp + 1] = node.left_or_first + 1;
                 sp += 2;
+            } else {
+                let mut ov = Vec::with_capacity(sp + 16);
+                ov.extend_from_slice(&stack[..sp]);
+                ov.push(node.left_or_first);
+                ov.push(node.left_or_first + 1);
+                overflow = Some(ov);
             }
         }
         false
@@ -1046,7 +1119,8 @@ impl PreparedMesh {
         let e2 = v2.sub(v0);
         let h = ray.dir.cross(e2);
         let a = e1.dot(h);
-        if a.abs() < 1e-12 {
+        let scale = e1.length() * e2.length() * ray.dir.length();
+        if !scale.is_finite() || scale == 0.0 || a.abs() <= 1e-12 * scale {
             return None;
         }
         let f = 1.0 / a;
@@ -1078,7 +1152,7 @@ struct PreparedInstance {
     material_idx: usize,
     local_to_world: Mat4,
     world_to_local: Mat4,
-    emissive_light_idx: Option<usize>,
+    emissive_light_indices: Vec<usize>,
 }
 
 struct PreparedAreaLight {
@@ -1150,8 +1224,13 @@ struct PreparedScene {
 }
 
 impl PreparedScene {
-    fn build(job: &RenderJob, assets: &RenderAssets) -> Result<Self, String> {
+    fn build(
+        job: &RenderJob,
+        assets: &RenderAssets,
+        deadline: Option<Instant>,
+    ) -> Result<Self, String> {
         let scene = &job.scene;
+        check_deadline(deadline)?;
 
         let mut mesh_payload_map: HashMap<&str, &TriangleMeshData> = HashMap::new();
         for m in &assets.meshes {
@@ -1172,6 +1251,7 @@ impl PreparedScene {
         let mut meshes = Vec::with_capacity(scene.meshes.len());
         let mut mesh_idx_map = HashMap::new();
         for asset in &scene.meshes {
+            check_deadline(deadline)?;
             let payload = mesh_payload_map.get(asset.id.as_str()).ok_or_else(|| {
                 format!("missing triangle geometry payload for mesh: {}", asset.id)
             })?;
@@ -1205,6 +1285,7 @@ impl PreparedScene {
         let mut inst_idx_map = HashMap::new();
         let mut inst_bounds = Vec::with_capacity(scene.instances.len());
         for (i, inst) in scene.instances.iter().enumerate() {
+            check_deadline(deadline)?;
             let l2w = Mat4(inst.transform);
             let w2l = l2w.inverse(&format!("instance {}", inst.id))?;
             let mesh_idx = mesh_idx_map[inst.mesh_id.as_str()];
@@ -1217,7 +1298,7 @@ impl PreparedScene {
                 material_idx,
                 local_to_world: l2w,
                 world_to_local: w2l,
-                emissive_light_idx: None,
+                emissive_light_indices: Vec::new(),
             });
             inst_idx_map.insert(inst.id.as_str(), i);
         }
@@ -1233,6 +1314,7 @@ impl PreparedScene {
         let mut area_light_indices = Vec::new();
 
         for light in &scene.lights {
+            check_deadline(deadline)?;
             let emission = Vec3::from_array(light.color).scale(light.intensity);
             match &light.kind {
                 LightKind::Area {
@@ -1242,16 +1324,17 @@ impl PreparedScene {
                 } => {
                     let l2w = Mat4(*transform);
                     let w2l = l2w.inverse(&format!("area light {}", light.id))?;
-                    let (cx, cy, cz) = l2w.basis_columns();
-                    let sx = cx.length();
-                    let sy = cy.length();
-                    let world_w = *width * sx;
-                    let world_h = *height * sy;
-                    let area = world_w * world_h;
+                    let (cx, cy, _cz) = l2w.basis_columns();
+                    let area = cx.cross(cy).length() * (*width) * (*height);
                     if !area.is_finite() || area <= 0.0 {
                         return Err(format!("degenerate area light: {}", light.id));
                     }
-                    let normal = cz.normalize();
+                    let normal = w2l
+                        .transform_normal_transposed(Vec3::new(0.0, 0.0, 1.0))
+                        .normalize();
+                    if normal.is_zero() || !normal.is_finite() {
+                        return Err(format!("degenerate area light normal: {}", light.id));
+                    }
                     let light_idx = lights.len();
                     area_light_indices.push(light_idx);
                     lights.push(PreparedLight::Area(Box::new(PreparedAreaLight {
@@ -1325,7 +1408,7 @@ impl PreparedScene {
                         return Err(format!("emissive instance {instance_id} has zero area"));
                     }
                     let light_idx = lights.len();
-                    instances[inst_idx].emissive_light_idx = Some(light_idx);
+                    instances[inst_idx].emissive_light_indices.push(light_idx);
                     lights.push(PreparedLight::Emissive(PreparedEmissiveLight {
                         instance_idx: inst_idx,
                         emission,
@@ -1348,49 +1431,50 @@ impl PreparedScene {
         })
     }
 
-    fn intersect(&self, ray: Ray, t_max_init: f64) -> Option<SurfaceHit> {
+    fn intersect(&self, ray: Ray, t_min: f64, t_max_init: f64) -> Option<SurfaceHit> {
         let mut best_t = t_max_init;
         let mut best_hit: Option<SurfaceHit> = None;
 
-        self.tlas.traverse(ray, 0.0, best_t, |inst_idx, cur_t_max| {
-            let inst = &self.instances[inst_idx];
-            let local_ray = Ray {
-                origin: inst.world_to_local.transform_point(ray.origin),
-                dir: inst.world_to_local.transform_dir(ray.dir),
-            };
-            let mesh = &self.meshes[inst.mesh_idx];
-            mesh.bvh
-                .traverse(local_ray, 0.0, *cur_t_max, |tri_idx, local_t_max| {
-                    if let Some((t, local_n)) =
-                        mesh.intersect_triangle(tri_idx, local_ray, 0.0, *local_t_max)
-                    {
-                        *local_t_max = t;
-                        if t < best_t {
-                            best_t = t;
-                            let pos = ray.origin.add(ray.dir.scale(t));
-                            let mut world_n = inst
-                                .world_to_local
-                                .transform_normal_transposed(local_n)
-                                .normalize();
-                            if world_n.dot(ray.dir) > 0.0 {
-                                world_n = world_n.neg();
+        self.tlas
+            .traverse(ray, t_min, best_t, |inst_idx, cur_t_max| {
+                let inst = &self.instances[inst_idx];
+                let local_ray = Ray {
+                    origin: inst.world_to_local.transform_point(ray.origin),
+                    dir: inst.world_to_local.transform_dir(ray.dir),
+                };
+                let mesh = &self.meshes[inst.mesh_idx];
+                mesh.bvh
+                    .traverse(local_ray, t_min, *cur_t_max, |tri_idx, local_t_max| {
+                        if let Some((t, local_n)) =
+                            mesh.intersect_triangle(tri_idx, local_ray, t_min, *local_t_max)
+                        {
+                            *local_t_max = t;
+                            if t < best_t {
+                                best_t = t;
+                                let pos = ray.origin.add(ray.dir.scale(t));
+                                let mut world_n = inst
+                                    .world_to_local
+                                    .transform_normal_transposed(local_n)
+                                    .normalize();
+                                if world_n.dot(ray.dir) > 0.0 {
+                                    world_n = world_n.neg();
+                                }
+                                best_hit = Some(SurfaceHit {
+                                    t,
+                                    pos,
+                                    normal: world_n,
+                                    instance_idx: inst_idx,
+                                    area_light_idx: None,
+                                });
                             }
-                            best_hit = Some(SurfaceHit {
-                                t,
-                                pos,
-                                normal: world_n,
-                                instance_idx: inst_idx,
-                                area_light_idx: None,
-                            });
                         }
-                    }
-                });
-            *cur_t_max = best_t;
-        });
+                    });
+                *cur_t_max = best_t;
+            });
 
         for &light_idx in &self.area_light_indices {
             if let PreparedLight::Area(area_light) = &self.lights[light_idx] {
-                if let Some(t) = intersect_area_light(area_light, ray, best_t) {
+                if let Some(t) = intersect_area_light(area_light, ray, t_min, best_t) {
                     best_t = t;
                     let pos = ray.origin.add(ray.dir.scale(t));
                     let n = if area_light.normal.dot(ray.dir) > 0.0 {
@@ -1413,7 +1497,7 @@ impl PreparedScene {
     }
 
     fn occluded(&self, ray: Ray, t_max: f64) -> bool {
-        self.tlas.traverse_any(ray, 0.0, t_max, |inst_idx| {
+        if self.tlas.traverse_any(ray, 0.0, t_max, |inst_idx| {
             let inst = &self.instances[inst_idx];
             let local_ray = Ray {
                 origin: inst.world_to_local.transform_point(ray.origin),
@@ -1424,6 +1508,15 @@ impl PreparedScene {
                 mesh.intersect_triangle(tri_idx, local_ray, 0.0, t_max)
                     .is_some()
             })
+        }) {
+            return true;
+        }
+        self.area_light_indices.iter().any(|&light_idx| {
+            matches!(
+                &self.lights[light_idx],
+                PreparedLight::Area(area_light)
+                    if intersect_area_light(area_light, ray, 0.0, t_max).is_some()
+            )
         })
     }
 
@@ -1438,14 +1531,19 @@ impl PreparedScene {
     }
 }
 
-fn intersect_area_light(light: &PreparedAreaLight, ray: Ray, t_max: f64) -> Option<f64> {
+fn intersect_area_light(
+    light: &PreparedAreaLight,
+    ray: Ray,
+    t_min: f64,
+    t_max: f64,
+) -> Option<f64> {
     let local_o = light.world_to_local.transform_point(ray.origin);
     let local_d = light.world_to_local.transform_dir(ray.dir);
     if local_d.z.abs() < 1e-12 {
         return None;
     }
     let t = -local_o.z / local_d.z;
-    if t <= 0.0 || t >= t_max {
+    if t <= t_min || t >= t_max {
         return None;
     }
     let hx = local_o.x + t * local_d.x;
@@ -1628,9 +1726,30 @@ struct RayCounters {
     indirect: u64,
 }
 
+fn accumulate_light_hit_aov(
+    aovs: &mut SampleAovs,
+    radiance: Vec3,
+    throughput: Vec3,
+    throughput_diff: Vec3,
+    throughput_spec: Vec3,
+    depth: u32,
+) {
+    aovs.beauty = aovs.beauty.add(throughput.mul(radiance));
+    if depth == 0 {
+        aovs.emission = aovs.emission.add(throughput.mul(radiance));
+    } else if depth == 1 {
+        aovs.direct_diffuse = aovs.direct_diffuse.add(throughput_diff.mul(radiance));
+        aovs.direct_specular = aovs.direct_specular.add(throughput_spec.mul(radiance));
+    } else {
+        aovs.indirect_diffuse = aovs.indirect_diffuse.add(throughput_diff.mul(radiance));
+        aovs.indirect_specular = aovs.indirect_specular.add(throughput_spec.mul(radiance));
+    }
+}
+
 fn trace_sample(
     scene: &PreparedScene,
     primary_ray: Ray,
+    near_clip: f64,
     far_clip: f64,
     max_depth: u32,
     rng: &mut Rng,
@@ -1639,8 +1758,9 @@ fn trace_sample(
     let mut aovs = SampleAovs::default();
     let mut ray = primary_ray;
     let mut throughput = Vec3::ONE;
+    let mut throughput_diff = Vec3::ZERO;
+    let mut throughput_spec = Vec3::ZERO;
     let mut prev_bsdf_pdf = 0.0;
-    let mut first_bounce_diffuse: Option<bool> = None;
     let light_count = scene.lights.len();
     let light_pick_prob = if light_count > 0 {
         1.0 / light_count as f64
@@ -1651,8 +1771,12 @@ fn trace_sample(
     counters.primary += 1;
 
     for depth in 0..max_depth {
-        let max_t = if depth == 0 { far_clip } else { f64::INFINITY };
-        let Some(hit) = scene.intersect(ray, max_t) else {
+        let (min_t, max_t) = if depth == 0 {
+            (near_clip, far_clip)
+        } else {
+            (0.0, f64::INFINITY)
+        };
+        let Some(hit) = scene.intersect(ray, min_t, max_t) else {
             let env_rad = scene.eval_environment(ray.dir);
             if !env_rad.is_zero() {
                 let mis_w = if depth == 0 || light_count == 0 {
@@ -1660,23 +1784,15 @@ fn trace_sample(
                 } else {
                     power_heuristic(prev_bsdf_pdf, INV_FOUR_PI * light_pick_prob)
                 };
-                let contrib = throughput.mul(env_rad).scale(mis_w);
-                aovs.beauty = aovs.beauty.add(contrib);
-                if depth == 0 {
-                    aovs.emission = aovs.emission.add(contrib);
-                } else if depth == 1 {
-                    match first_bounce_diffuse {
-                        Some(true) => aovs.direct_diffuse = aovs.direct_diffuse.add(contrib),
-                        Some(false) => aovs.direct_specular = aovs.direct_specular.add(contrib),
-                        None => {}
-                    }
-                } else {
-                    match first_bounce_diffuse {
-                        Some(true) => aovs.indirect_diffuse = aovs.indirect_diffuse.add(contrib),
-                        Some(false) => aovs.indirect_specular = aovs.indirect_specular.add(contrib),
-                        None => {}
-                    }
-                }
+                let scaled_rad = env_rad.scale(mis_w);
+                accumulate_light_hit_aov(
+                    &mut aovs,
+                    scaled_rad,
+                    throughput,
+                    throughput_diff,
+                    throughput_spec,
+                    depth,
+                );
             }
             break;
         };
@@ -1693,29 +1809,18 @@ fn trace_sample(
                         let light_pdf = dist_sq / (area.area * cos_light) * light_pick_prob;
                         power_heuristic(prev_bsdf_pdf, light_pdf)
                     };
-                    let contrib = throughput.mul(area.emission).scale(mis_w);
-                    aovs.beauty = aovs.beauty.add(contrib);
                     if depth == 0 {
                         aovs.normal = hit.normal;
                         aovs.depth = hit.t;
-                        aovs.emission = aovs.emission.add(contrib);
-                    } else if depth == 1 {
-                        match first_bounce_diffuse {
-                            Some(true) => aovs.direct_diffuse = aovs.direct_diffuse.add(contrib),
-                            Some(false) => aovs.direct_specular = aovs.direct_specular.add(contrib),
-                            None => {}
-                        }
-                    } else {
-                        match first_bounce_diffuse {
-                            Some(true) => {
-                                aovs.indirect_diffuse = aovs.indirect_diffuse.add(contrib)
-                            }
-                            Some(false) => {
-                                aovs.indirect_specular = aovs.indirect_specular.add(contrib)
-                            }
-                            None => {}
-                        }
                     }
+                    accumulate_light_hit_aov(
+                        &mut aovs,
+                        area.emission.scale(mis_w),
+                        throughput,
+                        throughput_diff,
+                        throughput_spec,
+                        depth,
+                    );
                 }
             }
             break;
@@ -1733,15 +1838,18 @@ fn trace_sample(
 
         // Material emission (not MIS-sampled separately unless also linked via LightKind::Emissive).
         if !mat_emission.is_zero() {
-            let contrib = throughput.mul(*mat_emission);
-            aovs.beauty = aovs.beauty.add(contrib);
-            if depth == 0 {
-                aovs.emission = aovs.emission.add(contrib);
-            }
+            accumulate_light_hit_aov(
+                &mut aovs,
+                *mat_emission,
+                throughput,
+                throughput_diff,
+                throughput_spec,
+                depth,
+            );
         }
 
-        // Emissive light linked to this mesh instance.
-        if let Some(em_idx) = inst.emissive_light_idx {
+        // All emissive lights linked to this mesh instance.
+        for &em_idx in &inst.emissive_light_indices {
             if let PreparedLight::Emissive(em) = &scene.lights[em_idx] {
                 let cos_light = hit.normal.dot(ray.dir.neg()).abs();
                 let mis_w = if depth == 0 || light_count == 0 {
@@ -1753,10 +1861,15 @@ fn trace_sample(
                 } else {
                     0.0
                 };
-                let contrib = throughput.mul(em.emission).scale(mis_w);
-                aovs.beauty = aovs.beauty.add(contrib);
-                if depth == 0 {
-                    aovs.emission = aovs.emission.add(contrib);
+                if mis_w > 0.0 {
+                    accumulate_light_hit_aov(
+                        &mut aovs,
+                        em.emission.scale(mis_w),
+                        throughput,
+                        throughput_diff,
+                        throughput_spec,
+                        depth,
+                    );
                 }
             }
         }
@@ -1778,36 +1891,51 @@ fn trace_sample(
                 let wi_local = basis.to_local(ls.wi).normalize();
                 if wi_local.z > 0.0 {
                     let shadow_origin = offset_origin(hit.pos, hit.normal);
-                    let shadow_max_t = if ls.dist.is_finite() {
-                        let eps = EPS_RAY_BASE * (1.0 + hit.pos.abs_max());
-                        (ls.dist - 2.0 * eps).max(0.0)
+                    let (shadow_dir, shadow_max_t) = if ls.dist.is_finite() {
+                        let light_pos = hit.pos.add(ls.wi.scale(ls.dist));
+                        let to_light = light_pos.sub(shadow_origin);
+                        let dist = to_light.length();
+                        let end_eps = ray_epsilon(light_pos);
+                        if to_light.dot(ls.wi) > 0.0 && dist > end_eps {
+                            (to_light.scale(1.0 / dist), dist - end_eps)
+                        } else {
+                            (ls.wi, 0.0)
+                        }
                     } else {
-                        f64::INFINITY
+                        (ls.wi, f64::INFINITY)
                     };
                     counters.shadow += 1;
                     let visible = shadow_max_t == 0.0
                         || !scene.occluded(
                             Ray {
                                 origin: shadow_origin,
-                                dir: ls.wi,
+                                dir: shadow_dir,
                             },
                             shadow_max_t,
                         );
                     if visible {
-                        let (f, bsdf_pdf) = bsdf_eval_pdf(model, wo_local, wi_local);
-                        if bsdf_pdf > 0.0 && !f.is_zero() {
+                        let (f_diff, f_spec, bsdf_pdf) = bsdf_eval_pdf(model, wo_local, wi_local);
+                        let f_total = f_diff.add(f_spec);
+                        if bsdf_pdf > 0.0 && !f_total.is_zero() {
                             let effective_light_pdf = ls.pdf * light_pick_prob;
                             let mis_w = power_heuristic(effective_light_pdf, bsdf_pdf);
-                            let contrib = throughput
-                                .mul(f)
-                                .mul(ls.emission)
-                                .scale((wi_local.z * mis_w) / effective_light_pdf);
+                            let scale = (wi_local.z * mis_w) / effective_light_pdf;
+                            let contrib = throughput.mul(f_total).mul(ls.emission).scale(scale);
                             if contrib.is_finite() {
                                 aovs.beauty = aovs.beauty.add(contrib);
                                 if depth == 0 {
-                                    aovs.direct_diffuse = aovs.direct_diffuse.add(contrib);
+                                    let c_diff =
+                                        throughput.mul(f_diff).mul(ls.emission).scale(scale);
+                                    let c_spec =
+                                        throughput.mul(f_spec).mul(ls.emission).scale(scale);
+                                    aovs.direct_diffuse = aovs.direct_diffuse.add(c_diff);
+                                    aovs.direct_specular = aovs.direct_specular.add(c_spec);
                                 } else {
-                                    aovs.indirect_diffuse = aovs.indirect_diffuse.add(contrib);
+                                    let factor = f_total.mul(ls.emission).scale(scale);
+                                    aovs.indirect_diffuse =
+                                        aovs.indirect_diffuse.add(throughput_diff.mul(factor));
+                                    aovs.indirect_specular =
+                                        aovs.indirect_specular.add(throughput_spec.mul(factor));
                                 }
                             }
                         }
@@ -1820,14 +1948,21 @@ fn trace_sample(
         let Some(sample) = bsdf_sample(model, wo_local, rng) else {
             break;
         };
-        let step_w = sample.f.scale(sample.wi.z / sample.pdf);
-        if !step_w.is_finite() || step_w.max_component() <= 0.0 {
+        let inv_pdf_cos = sample.wi.z / sample.pdf;
+        let step_total = sample.f_total().scale(inv_pdf_cos);
+        if !step_total.is_finite() || step_total.max_component() <= 0.0 {
             break;
         }
         if depth == 0 {
-            first_bounce_diffuse = Some(sample.is_diffuse);
+            let step_diff = sample.f_diff.scale(inv_pdf_cos);
+            let step_spec = sample.f_spec.scale(inv_pdf_cos);
+            throughput_diff = throughput.mul(step_diff);
+            throughput_spec = throughput.mul(step_spec);
+        } else {
+            throughput_diff = throughput_diff.mul(step_total);
+            throughput_spec = throughput_spec.mul(step_total);
         }
-        throughput = throughput.mul(step_w);
+        throughput = throughput.mul(step_total);
         prev_bsdf_pdf = sample.pdf;
         let next_dir = basis.to_world(sample.wi).normalize();
         ray = Ray {
@@ -1841,17 +1976,115 @@ fn trace_sample(
 }
 
 // ---------------------------------------------------------------------------
+// Memory budget estimation
+// ---------------------------------------------------------------------------
+
+fn estimate_scene_memory_bytes(job: &RenderJob, assets: &RenderAssets) -> Result<u64, String> {
+    let mut total: u64 = 0;
+    let mut add = |bytes: u64| -> Result<(), String> {
+        total = total
+            .checked_add(bytes)
+            .ok_or_else(|| "estimated memory budget overflow".to_string())?;
+        Ok(())
+    };
+
+    let vec3_sz = std::mem::size_of::<Vec3>() as u64;
+    let tri_sz = std::mem::size_of::<[u32; 3]>() as u64;
+    let aabb_sz = std::mem::size_of::<Aabb>() as u64;
+    let bvh_node_sz = std::mem::size_of::<BvhNode>() as u64;
+    let usize_sz = std::mem::size_of::<usize>() as u64;
+    let f64_sz = std::mem::size_of::<f64>() as u64;
+
+    let mut mesh_tri_counts: HashMap<&str, u64> = HashMap::new();
+    for mesh in &job.scene.meshes {
+        let v = mesh.vertex_count;
+        let t = mesh.triangle_count;
+        mesh_tri_counts.insert(mesh.id.as_str(), t);
+        add(v.saturating_mul(vec3_sz))?;
+        add(t.saturating_mul(tri_sz))?;
+        add(t.saturating_mul(aabb_sz))?;
+        add(t.saturating_mul(usize_sz))?;
+        add(t.saturating_mul(2).saturating_mul(bvh_node_sz))?;
+    }
+
+    let mat_sz = std::mem::size_of::<(MaterialModel, Vec3)>() as u64;
+    add((job.scene.materials.len() as u64).saturating_mul(mat_sz))?;
+
+    let inst_count = job.scene.instances.len() as u64;
+    let mut inst_mesh_tris: HashMap<&str, u64> = HashMap::new();
+    for inst in &job.scene.instances {
+        if let Some(&t) = mesh_tri_counts.get(inst.mesh_id.as_str()) {
+            inst_mesh_tris.insert(inst.id.as_str(), t);
+        }
+    }
+    add(inst_count.saturating_mul(std::mem::size_of::<PreparedInstance>() as u64))?;
+    add(inst_count.saturating_mul(aabb_sz))?;
+    add(inst_count.saturating_mul(usize_sz))?;
+    add(inst_count.saturating_mul(2).saturating_mul(bvh_node_sz))?;
+
+    let env_map_by_id: HashMap<&str, &EnvironmentMap> = assets
+        .environments
+        .iter()
+        .map(|e| (e.resource_id.as_str(), e))
+        .collect();
+    for light in &job.scene.lights {
+        match &light.kind {
+            LightKind::Area { .. } => {
+                add(std::mem::size_of::<PreparedAreaLight>() as u64)?;
+            }
+            LightKind::Environment { resource_id, .. } => {
+                if let Some(env) = env_map_by_id.get(resource_id.as_str()) {
+                    let pixels = u64::from(env.width).saturating_mul(u64::from(env.height));
+                    add(pixels.saturating_mul(vec3_sz))?;
+                }
+            }
+            LightKind::Emissive { instance_id } => {
+                if let Some(&t) = inst_mesh_tris.get(instance_id.as_str()) {
+                    add(t.saturating_mul(f64_sz))?;
+                }
+            }
+        }
+    }
+
+    Ok(total)
+}
+
+enum PassBinding {
+    Rgb {
+        kind: OutputPassKind,
+        ch: [usize; 3],
+    },
+    Scalar {
+        kind: OutputPassKind,
+        ch: usize,
+    },
+}
+
+// ---------------------------------------------------------------------------
 // Public entry point
 // ---------------------------------------------------------------------------
 
 /// Renders a validated [`RenderJob`] on the headless CPU reference path tracer
 /// using the supplied in-memory [`RenderAssets`].
 ///
-/// Renders `job.frame_range.start_frame` into a `scene_linear` [`Frame`] containing
-/// channels for every requested output pass, plus a deterministic [`RenderReceipt`].
+/// Requires a single-frame `job.frame_range` and outputs a validated `scene_linear`
+/// [`Frame`] containing channels for every requested output pass, plus a
+/// deterministic [`RenderReceipt`].
 pub fn render_job(job: &RenderJob, assets: &RenderAssets) -> Result<RenderOutput, String> {
     let start = Instant::now();
+    let deadline = if job.budget.timeout_ms > 0 {
+        start.checked_add(Duration::from_millis(job.budget.timeout_ms))
+    } else {
+        None
+    };
+
     let summary = validate_job(job)?;
+    if summary.frame_count != 1 {
+        return Err(format!(
+            "single-frame CPU path tracer requires a 1-frame range, got {} frames",
+            summary.frame_count
+        ));
+    }
     let frame_num = job.frame_range.start_frame;
 
     let cam = job
@@ -1864,9 +2097,27 @@ pub fn render_job(job: &RenderJob, assets: &RenderAssets) -> Result<RenderOutput
     let w = (cam.data_window[2] - cam.data_window[0]) as usize;
     let h = (cam.data_window[3] - cam.data_window[1]) as usize;
     let pixel_count = w.checked_mul(h).ok_or("pixel count overflow")?;
+    if pixel_count > MAX_FRAME_PIXELS {
+        return Err(format!(
+            "frame pixel count {pixel_count} exceeds Frame contract limit {MAX_FRAME_PIXELS}"
+        ));
+    }
 
-    // Check channel budget compatibility with dcc_compute_render::Frame.
+    // Build output channel names, validate uniqueness and Frame contract limits before allocation.
     let mut channel_names: Vec<String> = Vec::new();
+    let mut seen_names: HashSet<String> = HashSet::new();
+    let mut bindings: Vec<PassBinding> = Vec::with_capacity(job.output_passes.len());
+    let mut push_channel = |name: String| -> Result<usize, String> {
+        if !is_valid_id(&name) {
+            return Err(format!("invalid output channel identifier: {name}"));
+        }
+        if !seen_names.insert(name.clone()) {
+            return Err(format!("duplicate output channel name: {name}"));
+        }
+        let idx = channel_names.len();
+        channel_names.push(name);
+        Ok(idx)
+    };
     for pass in &job.output_passes {
         match pass.kind {
             OutputPassKind::Beauty
@@ -1876,40 +2127,78 @@ pub fn render_job(job: &RenderJob, assets: &RenderAssets) -> Result<RenderOutput
             | OutputPassKind::DirectSpecular
             | OutputPassKind::IndirectDiffuse
             | OutputPassKind::IndirectSpecular => {
-                channel_names.push(format!("{}.R", pass.id));
-                channel_names.push(format!("{}.G", pass.id));
-                channel_names.push(format!("{}.B", pass.id));
+                let r = push_channel(format!("{}.R", pass.id))?;
+                let g = push_channel(format!("{}.G", pass.id))?;
+                let b = push_channel(format!("{}.B", pass.id))?;
+                bindings.push(PassBinding::Rgb {
+                    kind: pass.kind,
+                    ch: [r, g, b],
+                });
             }
             OutputPassKind::Normal => {
-                channel_names.push(format!("{}.X", pass.id));
-                channel_names.push(format!("{}.Y", pass.id));
-                channel_names.push(format!("{}.Z", pass.id));
+                let x = push_channel(format!("{}.X", pass.id))?;
+                let y = push_channel(format!("{}.Y", pass.id))?;
+                let z = push_channel(format!("{}.Z", pass.id))?;
+                bindings.push(PassBinding::Rgb {
+                    kind: pass.kind,
+                    ch: [x, y, z],
+                });
             }
             OutputPassKind::Depth | OutputPassKind::ObjectId => {
-                channel_names.push(pass.id.clone());
+                let c = push_channel(pass.id.clone())?;
+                bindings.push(PassBinding::Scalar {
+                    kind: pass.kind,
+                    ch: c,
+                });
             }
         }
     }
-    let estimated_bytes = (pixel_count as u64)
-        .saturating_mul(channel_names.len() as u64)
-        .saturating_mul(std::mem::size_of::<f64>() as u64);
-    if estimated_bytes > job.budget.max_memory_bytes {
-        return Err("output buffer memory exceeds job budget max_memory_bytes".into());
+
+    let channel_count = channel_names.len();
+    if !(1..=MAX_FRAME_CHANNELS).contains(&channel_count) {
+        return Err(format!(
+            "output channel count {channel_count} exceeds Frame contract limit {MAX_FRAME_CHANNELS}"
+        ));
+    }
+    let total_elements = pixel_count
+        .checked_mul(channel_count)
+        .ok_or("channel element count overflow")?;
+    if total_elements > MAX_FRAME_ELEMENTS {
+        return Err(format!(
+            "output channel element count {total_elements} exceeds Frame contract limit {MAX_FRAME_ELEMENTS}"
+        ));
     }
 
-    let scene = PreparedScene::build(job, assets)?;
+    let frame_id = format!("{}-f{frame_num}", job.job_id);
+    let config_digest = format!("seed:{}:rev:{}", job.seed, summary.scene_revision);
+    if !is_valid_id(&frame_id) {
+        return Err(format!("invalid frame_id: {frame_id}"));
+    }
+    if !is_valid_id(&config_digest) {
+        return Err(format!("invalid config_digest: {config_digest}"));
+    }
+
+    let output_bytes = (total_elements as u64)
+        .saturating_mul(std::mem::size_of::<f64>() as u64)
+        .saturating_add(pixel_count as u64);
+    let scene_bytes = estimate_scene_memory_bytes(job, assets)?;
+    let estimated_bytes = output_bytes.saturating_add(scene_bytes);
+    if estimated_bytes > job.budget.max_memory_bytes {
+        return Err("estimated peak memory exceeds job budget max_memory_bytes".into());
+    }
+
+    let scene = PreparedScene::build(job, assets, deadline)?;
     let exposure_scale = 2.0_f64.powf(cam.exposure_ev);
     let spp = job.samples_per_pixel;
     let inv_spp = 1.0 / f64::from(spp);
 
-    let mut channels: BTreeMap<String, Vec<f64>> = BTreeMap::new();
-    for name in &channel_names {
-        channels.insert(name.clone(), vec![0.0; pixel_count]);
-    }
+    let mut channel_bufs: Vec<Vec<f64>> =
+        (0..channel_count).map(|_| vec![0.0; pixel_count]).collect();
     let valid = vec![true; pixel_count];
     let mut counters = RayCounters::default();
 
     for py in 0..h {
+        check_deadline(deadline)?;
         let world_py = f64::from(cam.data_window[1]) + py as f64;
         for px in 0..w {
             let world_px = f64::from(cam.data_window[0]) + px as f64;
@@ -1917,6 +2206,7 @@ pub fn render_job(job: &RenderJob, assets: &RenderAssets) -> Result<RenderOutput
             let mut acc = SampleAovs::default();
 
             for s in 0..spp {
+                check_deadline(deadline)?;
                 let mut rng = Rng::from_pixel(job.seed, frame_num, px as u32, py as u32, s);
                 let jx = rng.next_f64();
                 let jy = rng.next_f64();
@@ -1924,6 +2214,7 @@ pub fn render_job(job: &RenderJob, assets: &RenderAssets) -> Result<RenderOutput
                 let sample = trace_sample(
                     &scene,
                     ray,
+                    cam.near_clip,
                     cam.far_clip,
                     job.max_path_depth,
                     &mut rng,
@@ -1951,57 +2242,39 @@ pub fn render_job(job: &RenderJob, assets: &RenderAssets) -> Result<RenderOutput
             let indirect_diff = acc.indirect_diffuse.scale(inv_spp * exposure_scale);
             let indirect_spec = acc.indirect_specular.scale(inv_spp * exposure_scale);
 
-            for pass in &job.output_passes {
-                match pass.kind {
-                    OutputPassKind::Beauty => {
-                        channels.get_mut(&format!("{}.R", pass.id)).unwrap()[idx] = beauty.x;
-                        channels.get_mut(&format!("{}.G", pass.id)).unwrap()[idx] = beauty.y;
-                        channels.get_mut(&format!("{}.B", pass.id)).unwrap()[idx] = beauty.z;
+            for binding in &bindings {
+                match *binding {
+                    PassBinding::Rgb { kind, ch } => {
+                        let v = match kind {
+                            OutputPassKind::Beauty => beauty,
+                            OutputPassKind::Albedo => albedo,
+                            OutputPassKind::Normal => normal,
+                            OutputPassKind::Emission => emission,
+                            OutputPassKind::DirectDiffuse => direct_diff,
+                            OutputPassKind::DirectSpecular => direct_spec,
+                            OutputPassKind::IndirectDiffuse => indirect_diff,
+                            OutputPassKind::IndirectSpecular => indirect_spec,
+                            OutputPassKind::Depth | OutputPassKind::ObjectId => continue,
+                        };
+                        channel_bufs[ch[0]][idx] = v.x;
+                        channel_bufs[ch[1]][idx] = v.y;
+                        channel_bufs[ch[2]][idx] = v.z;
                     }
-                    OutputPassKind::Albedo => {
-                        channels.get_mut(&format!("{}.R", pass.id)).unwrap()[idx] = albedo.x;
-                        channels.get_mut(&format!("{}.G", pass.id)).unwrap()[idx] = albedo.y;
-                        channels.get_mut(&format!("{}.B", pass.id)).unwrap()[idx] = albedo.z;
-                    }
-                    OutputPassKind::Normal => {
-                        channels.get_mut(&format!("{}.X", pass.id)).unwrap()[idx] = normal.x;
-                        channels.get_mut(&format!("{}.Y", pass.id)).unwrap()[idx] = normal.y;
-                        channels.get_mut(&format!("{}.Z", pass.id)).unwrap()[idx] = normal.z;
-                    }
-                    OutputPassKind::Depth => {
-                        channels.get_mut(&pass.id).unwrap()[idx] = depth;
-                    }
-                    OutputPassKind::ObjectId => {
-                        channels.get_mut(&pass.id).unwrap()[idx] = acc.object_id;
-                    }
-                    OutputPassKind::Emission => {
-                        channels.get_mut(&format!("{}.R", pass.id)).unwrap()[idx] = emission.x;
-                        channels.get_mut(&format!("{}.G", pass.id)).unwrap()[idx] = emission.y;
-                        channels.get_mut(&format!("{}.B", pass.id)).unwrap()[idx] = emission.z;
-                    }
-                    OutputPassKind::DirectDiffuse => {
-                        channels.get_mut(&format!("{}.R", pass.id)).unwrap()[idx] = direct_diff.x;
-                        channels.get_mut(&format!("{}.G", pass.id)).unwrap()[idx] = direct_diff.y;
-                        channels.get_mut(&format!("{}.B", pass.id)).unwrap()[idx] = direct_diff.z;
-                    }
-                    OutputPassKind::DirectSpecular => {
-                        channels.get_mut(&format!("{}.R", pass.id)).unwrap()[idx] = direct_spec.x;
-                        channels.get_mut(&format!("{}.G", pass.id)).unwrap()[idx] = direct_spec.y;
-                        channels.get_mut(&format!("{}.B", pass.id)).unwrap()[idx] = direct_spec.z;
-                    }
-                    OutputPassKind::IndirectDiffuse => {
-                        channels.get_mut(&format!("{}.R", pass.id)).unwrap()[idx] = indirect_diff.x;
-                        channels.get_mut(&format!("{}.G", pass.id)).unwrap()[idx] = indirect_diff.y;
-                        channels.get_mut(&format!("{}.B", pass.id)).unwrap()[idx] = indirect_diff.z;
-                    }
-                    OutputPassKind::IndirectSpecular => {
-                        channels.get_mut(&format!("{}.R", pass.id)).unwrap()[idx] = indirect_spec.x;
-                        channels.get_mut(&format!("{}.G", pass.id)).unwrap()[idx] = indirect_spec.y;
-                        channels.get_mut(&format!("{}.B", pass.id)).unwrap()[idx] = indirect_spec.z;
+                    PassBinding::Scalar { kind, ch } => {
+                        channel_bufs[ch][idx] = match kind {
+                            OutputPassKind::Depth => depth,
+                            OutputPassKind::ObjectId => acc.object_id,
+                            _ => continue,
+                        };
                     }
                 }
             }
         }
+    }
+
+    let mut channels: BTreeMap<String, Vec<f64>> = BTreeMap::new();
+    for (name, buf) in channel_names.into_iter().zip(channel_bufs) {
+        channels.insert(name, buf);
     }
 
     let elapsed_ms = start.elapsed().as_millis() as u64;
@@ -2012,12 +2285,12 @@ pub fn render_job(job: &RenderJob, assets: &RenderAssets) -> Result<RenderOutput
     };
 
     let frame = Frame {
-        frame_id: format!("{}-f{frame_num}", job.job_id),
+        frame_id,
         metadata: Metadata {
             view: "main".into(),
             camera_id: cam.id.clone(),
             projection: projection.into(),
-            config_digest: format!("seed:{}:rev:{}", job.seed, summary.scene_revision),
+            config_digest,
             display_window: cam.display_window,
             data_window: cam.data_window,
             exposure_ev: cam.exposure_ev,
@@ -2028,6 +2301,7 @@ pub fn render_job(job: &RenderJob, assets: &RenderAssets) -> Result<RenderOutput
         valid,
         channels,
     };
+    frame.validate()?;
 
     let receipt = RenderReceipt {
         schema_version: SCHEMA_VERSION,
@@ -2682,5 +2956,450 @@ mod tests {
             },
         });
         assert!(render_job(&job, &assets).is_err());
+    }
+
+    #[test]
+    fn scale_aware_inverse_and_triangle_intersection() {
+        let mut m = identity();
+        m[0] = 1e-7;
+        m[5] = 1e-7;
+        m[10] = 1e-7;
+        let mat = Mat4(m);
+        let inv = mat
+            .inverse("small-scale")
+            .expect("well-conditioned small scale");
+        assert!((inv.get(0, 0) - 1e7).abs() < 1.0);
+
+        let mut singular = identity();
+        singular[5] = 0.0;
+        assert!(Mat4(singular).inverse("singular").is_err());
+
+        let tiny = TriangleMeshData {
+            id: "tiny".into(),
+            positions: vec![
+                [-1e-5, -1e-5, -1e-5],
+                [1e-5, -1e-5, -1e-5],
+                [0.0, 1e-5, -1e-5],
+            ],
+            indices: vec![[0, 1, 2]],
+        };
+        let mesh = PreparedMesh::from_data(&tiny).unwrap();
+        let ray = Ray {
+            origin: Vec3::new(0.0, 0.0, 1e-4),
+            dir: Vec3::new(0.0, 0.0, -1.0),
+        };
+        assert!(mesh.intersect_triangle(0, ray, 0.0, 1.0).is_some());
+    }
+
+    #[test]
+    fn deep_bvh_traversal_never_drops_children() {
+        let count = 90usize;
+        let mut bounds = Vec::with_capacity(count);
+        for i in 0..count {
+            let x = if i == 0 {
+                -1.0
+            } else {
+                2.0_f64.powi(-(i as i32))
+            };
+            bounds.push(Aabb {
+                min: Vec3::new(x - 0.01, -0.01, -0.01),
+                max: Vec3::new(x + 0.01, 0.01, 0.01),
+            });
+        }
+        let bvh = Bvh::build(&bounds);
+        let ray = Ray {
+            origin: Vec3::new(-1.0, 0.0, 2.0),
+            dir: Vec3::new(0.0, 0.0, -1.0),
+        };
+        let mut hit_zero = false;
+        bvh.traverse(ray, 0.0, 10.0, |idx, _| {
+            if idx == 0 {
+                hit_zero = true;
+            }
+        });
+        assert!(hit_zero, "deep BVH traverse must visit leaf 0 at x = -1");
+        assert!(bvh.traverse_any(ray, 0.0, 10.0, |idx| idx == 0));
+    }
+
+    #[test]
+    fn translated_scene_preserves_shadow_and_area_light_occludes() {
+        let offset_x = 10_000.0;
+        let (wall_asset, wall_data) = quad_mesh("wall", 8.0);
+        let (blocker_asset, blocker_data) = quad_mesh("blocker", 1.0);
+        let job = RenderJob {
+            schema_version: SCHEMA_VERSION,
+            job_id: "tx-shadow".into(),
+            revision: "r1".into(),
+            scene: Scene {
+                schema_version: SCHEMA_VERSION,
+                id: "tx-scene".into(),
+                revision: "s1".into(),
+                length_unit: LengthUnit::Meters,
+                color_space: COLOR_SPACE_SCENE_LINEAR.into(),
+                meshes: vec![wall_asset, blocker_asset],
+                materials: vec![Material {
+                    id: "diffuse".into(),
+                    revision: "m1".into(),
+                    model: MaterialModel::Lambert {
+                        albedo: [0.8, 0.8, 0.8],
+                    },
+                    emission: None,
+                }],
+                instances: vec![
+                    Instance {
+                        id: "wall".into(),
+                        revision: "i1".into(),
+                        mesh_id: "wall".into(),
+                        material_id: "diffuse".into(),
+                        transform: translation(offset_x, 0.0, -2.0),
+                    },
+                    Instance {
+                        id: "blocker".into(),
+                        revision: "i2".into(),
+                        mesh_id: "blocker".into(),
+                        material_id: "diffuse".into(),
+                        transform: translation(offset_x, 1.2, -1.5),
+                    },
+                ],
+                lights: vec![Light {
+                    id: "area".into(),
+                    revision: "l1".into(),
+                    color: [1.0, 1.0, 1.0],
+                    intensity: 10.0,
+                    kind: LightKind::Area {
+                        transform: rot_x_then_translate(PI, offset_x, 2.0, -1.0),
+                        width: 0.4,
+                        height: 0.4,
+                    },
+                }],
+                cameras: vec![Camera {
+                    id: "cam".into(),
+                    revision: "c1".into(),
+                    projection: CameraProjection::Orthographic,
+                    transform: translation(offset_x, 0.0, 1.0),
+                    vertical_fov_deg: None,
+                    ortho_height: Some(0.1),
+                    near_clip: 0.1,
+                    far_clip: 20.0,
+                    exposure_ev: 0.0,
+                    display_window: [0, 0, 1, 1],
+                    data_window: [0, 0, 1, 1],
+                }],
+            },
+            camera_id: "cam".into(),
+            frame_range: FrameRange {
+                start_frame: 1,
+                end_frame: 1,
+            },
+            samples_per_pixel: 4,
+            max_path_depth: 2,
+            seed: 7,
+            budget: base_budget(1, 64),
+            output_passes: beauty_pass(),
+        };
+        let assets = RenderAssets {
+            meshes: vec![wall_data, blocker_data],
+            environments: vec![],
+        };
+        let prepared = PreparedScene::build(&job, &assets, None).unwrap();
+        // Shadow ray straight through the analytical area light rectangle must be occluded.
+        assert!(prepared.occluded(
+            Ray {
+                origin: Vec3::new(offset_x, 2.0, -2.0 + 1e-4),
+                dir: Vec3::new(0.0, 0.0, 1.0),
+            },
+            1.5,
+        ));
+        // Translated scene shadow ray from wall (y=0,z=-2) to area light (y=2,z=-1) hits blocker (y=1,z=-1.5).
+        let out = render_job(&job, &assets).unwrap();
+        assert_eq!(out.frame.channels["beauty.R"][0], 0.0);
+    }
+
+    #[test]
+    fn near_clip_and_specular_aov_and_emissive_routing_and_compare_compat() {
+        let (wall_asset, wall_data) = quad_mesh("wall", 4.0);
+        let (near_asset, near_data) = quad_mesh("near", 4.0);
+        let (em_asset, em_data) = quad_mesh("em", 2.0);
+        let job = RenderJob {
+            schema_version: SCHEMA_VERSION,
+            job_id: "aov-check".into(),
+            revision: "r1".into(),
+            scene: Scene {
+                schema_version: SCHEMA_VERSION,
+                id: "aov-scene".into(),
+                revision: "s1".into(),
+                length_unit: LengthUnit::Meters,
+                color_space: COLOR_SPACE_SCENE_LINEAR.into(),
+                meshes: vec![wall_asset, near_asset, em_asset],
+                materials: vec![
+                    Material {
+                        id: "metal".into(),
+                        revision: "m1".into(),
+                        model: MaterialModel::GgxMetallicRoughness {
+                            base_color: [0.9, 0.9, 0.9],
+                            metallic: 1.0,
+                            roughness: 0.25,
+                            ior: 1.5,
+                        },
+                        emission: None,
+                    },
+                    Material {
+                        id: "emit".into(),
+                        revision: "m2".into(),
+                        model: MaterialModel::Lambert {
+                            albedo: [0.0, 0.0, 0.0],
+                        },
+                        emission: None,
+                    },
+                ],
+                instances: vec![
+                    Instance {
+                        id: "near_wall".into(),
+                        revision: "i0".into(),
+                        mesh_id: "near".into(),
+                        material_id: "metal".into(),
+                        transform: translation(0.0, 0.0, -0.2),
+                    },
+                    Instance {
+                        id: "back_wall".into(),
+                        revision: "i1".into(),
+                        mesh_id: "wall".into(),
+                        material_id: "metal".into(),
+                        transform: translation(0.0, 0.0, -3.0),
+                    },
+                    Instance {
+                        id: "em_panel".into(),
+                        revision: "i2".into(),
+                        mesh_id: "em".into(),
+                        material_id: "emit".into(),
+                        transform: rot_x_then_translate(PI, 0.0, 2.0, -1.0),
+                    },
+                ],
+                lights: vec![
+                    Light {
+                        id: "em1".into(),
+                        revision: "l1".into(),
+                        color: [1.0, 1.0, 1.0],
+                        intensity: 4.0,
+                        kind: LightKind::Emissive {
+                            instance_id: "em_panel".into(),
+                        },
+                    },
+                    Light {
+                        id: "em2".into(),
+                        revision: "l2".into(),
+                        color: [1.0, 1.0, 1.0],
+                        intensity: 2.0,
+                        kind: LightKind::Emissive {
+                            instance_id: "em_panel".into(),
+                        },
+                    },
+                ],
+                cameras: vec![Camera {
+                    id: "cam".into(),
+                    revision: "c1".into(),
+                    projection: CameraProjection::Orthographic,
+                    transform: identity(),
+                    vertical_fov_deg: None,
+                    ortho_height: Some(2.0),
+                    near_clip: 0.5,
+                    far_clip: 20.0,
+                    exposure_ev: 0.0,
+                    display_window: [0, 0, 2, 2],
+                    data_window: [0, 0, 2, 2],
+                }],
+            },
+            camera_id: "cam".into(),
+            frame_range: FrameRange {
+                start_frame: 1,
+                end_frame: 1,
+            },
+            samples_per_pixel: 8,
+            max_path_depth: 3,
+            seed: 9,
+            budget: base_budget(4, 64),
+            output_passes: vec![
+                OutputPass {
+                    id: "beauty".into(),
+                    kind: OutputPassKind::Beauty,
+                    color_space: COLOR_SPACE_SCENE_LINEAR.into(),
+                },
+                OutputPass {
+                    id: "emit".into(),
+                    kind: OutputPassKind::Emission,
+                    color_space: COLOR_SPACE_SCENE_LINEAR.into(),
+                },
+                OutputPass {
+                    id: "dd".into(),
+                    kind: OutputPassKind::DirectDiffuse,
+                    color_space: COLOR_SPACE_SCENE_LINEAR.into(),
+                },
+                OutputPass {
+                    id: "ds".into(),
+                    kind: OutputPassKind::DirectSpecular,
+                    color_space: COLOR_SPACE_SCENE_LINEAR.into(),
+                },
+                OutputPass {
+                    id: "idiff".into(),
+                    kind: OutputPassKind::IndirectDiffuse,
+                    color_space: COLOR_SPACE_SCENE_LINEAR.into(),
+                },
+                OutputPass {
+                    id: "ispec".into(),
+                    kind: OutputPassKind::IndirectSpecular,
+                    color_space: COLOR_SPACE_SCENE_LINEAR.into(),
+                },
+                OutputPass {
+                    id: "depth".into(),
+                    kind: OutputPassKind::Depth,
+                    color_space: COLOR_SPACE_SCENE_LINEAR.into(),
+                },
+            ],
+        };
+        let assets = RenderAssets {
+            meshes: vec![wall_data, near_data, em_data],
+            environments: vec![],
+        };
+        let out = render_job(&job, &assets).unwrap();
+        // near_wall at z=-0.2 is clipped by near_clip=0.5, so we hit back_wall or em_panel (>= 1.0).
+        assert!(out.frame.channels["depth"].iter().all(|&d| d >= 0.99));
+        // Pure metal produces specular, not diffuse.
+        assert!(out.frame.channels["ds.R"].iter().any(|&v| v > 0.0));
+        assert!(out.frame.channels["dd.R"].iter().all(|&v| v == 0.0));
+        // Beauty == emission + direct + indirect across all pixels.
+        for i in 0..4 {
+            let sum = out.frame.channels["emit.R"][i]
+                + out.frame.channels["dd.R"][i]
+                + out.frame.channels["ds.R"][i]
+                + out.frame.channels["idiff.R"][i]
+                + out.frame.channels["ispec.R"][i];
+            assert!((out.frame.channels["beauty.R"][i] - sum).abs() < 1e-6);
+        }
+        // Frame must satisfy crate::compare contract.
+        let diff = crate::Difference {
+            schema_version: 1,
+            revision: "cmp-1".into(),
+            threshold: 1e-6,
+            reference: out.frame.clone(),
+            candidate: out.frame,
+            sums: BTreeMap::new(),
+        };
+        crate::compare(diff).unwrap();
+    }
+
+    #[test]
+    fn enforces_multiframe_channel_collision_frame_limits_budget_and_sheared_area_light() {
+        let (mesh_asset, mesh_data) = quad_mesh("quad", 1.0);
+        let assets = RenderAssets {
+            meshes: vec![mesh_data],
+            environments: vec![],
+        };
+        let base_job = || RenderJob {
+            schema_version: SCHEMA_VERSION,
+            job_id: "guard".into(),
+            revision: "r1".into(),
+            scene: Scene {
+                schema_version: SCHEMA_VERSION,
+                id: "s".into(),
+                revision: "s1".into(),
+                length_unit: LengthUnit::Meters,
+                color_space: COLOR_SPACE_SCENE_LINEAR.into(),
+                meshes: vec![mesh_asset.clone()],
+                materials: vec![Material {
+                    id: "m".into(),
+                    revision: "m1".into(),
+                    model: MaterialModel::Lambert {
+                        albedo: [0.5, 0.5, 0.5],
+                    },
+                    emission: None,
+                }],
+                instances: vec![Instance {
+                    id: "i".into(),
+                    revision: "i1".into(),
+                    mesh_id: "quad".into(),
+                    material_id: "m".into(),
+                    transform: identity(),
+                }],
+                lights: vec![],
+                cameras: vec![Camera {
+                    id: "cam".into(),
+                    revision: "c1".into(),
+                    projection: CameraProjection::Perspective,
+                    transform: identity(),
+                    vertical_fov_deg: Some(45.0),
+                    ortho_height: None,
+                    near_clip: 0.1,
+                    far_clip: 50.0,
+                    exposure_ev: 0.0,
+                    display_window: [0, 0, 2, 2],
+                    data_window: [0, 0, 2, 2],
+                }],
+            },
+            camera_id: "cam".into(),
+            frame_range: FrameRange {
+                start_frame: 1,
+                end_frame: 1,
+            },
+            samples_per_pixel: 1,
+            max_path_depth: 1,
+            seed: 1,
+            budget: base_budget(4, 16),
+            output_passes: beauty_pass(),
+        };
+
+        // Multi-frame range rejected.
+        let mut mf = base_job();
+        mf.frame_range.end_frame = 2;
+        assert!(render_job(&mf, &assets).is_err());
+
+        // Generated channel name collision rejected.
+        let mut dup = base_job();
+        dup.output_passes.push(OutputPass {
+            id: "beauty.R".into(),
+            kind: OutputPassKind::Depth,
+            color_space: COLOR_SPACE_SCENE_LINEAR.into(),
+        });
+        assert!(render_job(&dup, &assets).is_err());
+
+        // Frame contract element limit rejected before allocation.
+        let mut big = base_job();
+        big.budget = base_budget(512 * 512, 512 * 512);
+        big.scene.cameras[0].display_window = [0, 0, 512, 512];
+        big.scene.cameras[0].data_window = [0, 0, 512, 512];
+        big.output_passes.push(OutputPass {
+            id: "albedo".into(),
+            kind: OutputPassKind::Albedo,
+            color_space: COLOR_SPACE_SCENE_LINEAR.into(),
+        });
+        assert!(render_job(&big, &assets).is_err());
+
+        // Budget includes scene preparation memory.
+        let mut tight = base_job();
+        tight.budget.max_memory_bytes = 64;
+        assert!(render_job(&tight, &assets).is_err());
+
+        // Deadline check rejects already-expired instants.
+        assert!(check_deadline(Some(Instant::now() - Duration::from_millis(1))).is_err());
+
+        // Sheared area light area uses |cx × cy| * w * h.
+        let mut sheared = base_job();
+        let mut m = identity();
+        m[4] = 1.0; // shear x by y; cx=(1,0,0), cy=(1,1,0), |cx × cy|=1.0 (not 1*sqrt(2))
+        sheared.scene.lights.push(Light {
+            id: "shear_area".into(),
+            revision: "l1".into(),
+            color: [1.0, 1.0, 1.0],
+            intensity: 1.0,
+            kind: LightKind::Area {
+                transform: m,
+                width: 2.0,
+                height: 3.0,
+            },
+        });
+        let prepared = PreparedScene::build(&sheared, &assets, None).unwrap();
+        match &prepared.lights[0] {
+            PreparedLight::Area(a) => assert!((a.area - 6.0).abs() < 1e-12),
+            _ => panic!("expected area light"),
+        }
     }
 }

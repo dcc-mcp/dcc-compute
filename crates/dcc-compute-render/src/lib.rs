@@ -69,7 +69,7 @@ pub struct Report {
     pub sums: BTreeMap<String, Vec<String>>,
     pub residual: Residual,
 }
-fn id(s: &str) -> bool {
+pub(crate) fn id(s: &str) -> bool {
     !s.trim().is_empty() && s.chars().take(257).count() <= 256
 }
 fn dimensions(w: Window) -> Result<(usize, usize), String> {
@@ -84,7 +84,7 @@ fn contains(a: Window, b: Window) -> bool {
     a[0] <= b[0] && a[1] <= b[1] && a[2] >= b[2] && a[3] >= b[3]
 }
 impl Frame {
-    fn validate(&self) -> Result<usize, String> {
+    pub(crate) fn validate(&self) -> Result<usize, String> {
         let m = &self.metadata;
         dimensions(m.display_window)?;
         let (w, h) = dimensions(m.data_window)?;
