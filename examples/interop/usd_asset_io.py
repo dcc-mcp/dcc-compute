@@ -629,7 +629,8 @@ def validate_usd_dependencies(
 
     Unlike calling ``Usd.Stage.Open`` alone (which still succeeds when texture
     files are missing or replaced), this checks:
-    - Stage composition errors (broken references, payloads, sublayers).
+    - Stage composition errors (broken references, payloads, sublayers; stages
+      are opened with default ``LoadAll`` so loaded payloads are covered).
     - All sublayer, authored ``Sdf.AssetPath`` (including time-sampled), and
       ``dcc_compute:textures`` metadata ``asset_path`` entries are relative.
     - All resolved files exist on disk under ``root_dir``.
@@ -829,8 +830,7 @@ def validate_usd_dependencies(
             type_name = attr.GetTypeName()
             if type_name not in (Sdf.ValueTypeNames.Asset, Sdf.ValueTypeNames.AssetArray):
                 continue
-            time_samples = list(attr.GetTimeSamples() or [])
-            time_codes = time_samples if time_samples else [Usd.TimeCode.Default()]
+            time_codes = [Usd.TimeCode.Default()] + list(attr.GetTimeSamples() or [])
             prop_stack = attr.GetPropertyStack()
             anchor_layer = prop_stack[0].layer if prop_stack else stage.GetRootLayer()
             anchor_real = Path(anchor_layer.realPath).resolve() if anchor_layer.realPath else usd_path

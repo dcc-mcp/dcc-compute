@@ -20,13 +20,21 @@ def _find_texture_info(mesh_shape, consumer_root, expected_sha256):
         raw_path = cmds.getAttr(node + ".fileTextureName") or ""
         if not raw_path:
             continue
+        expected_color_attrs = {"color", "baseColor", "diffuseColor"}
         conns = cmds.listConnections(node + ".outColor", destination=True, plugs=True) or []
-        shader_nodes = cmds.listConnections(node + ".outColor", destination=True, source=False) or []
         bound_engines = set()
-        for shader in shader_nodes:
-            for se in (cmds.listConnections(shader, type="shadingEngine") or []):
-                if se in mesh_engines:
-                    bound_engines.add(se)
+        color_conns = []
+        for plug in conns:
+            shader, _, attr = plug.partition(".")
+            if attr not in expected_color_attrs:
+                continue
+            engines = [
+                se for se in (cmds.listConnections(shader, type="shadingEngine") or [])
+                if se in mesh_engines
+            ]
+            if engines:
+                bound_engines.update(engines)
+                color_conns.append(plug)
         if not bound_engines:
             continue
         resolved = Path(raw_path).resolve()
@@ -45,7 +53,7 @@ def _find_texture_info(mesh_shape, consumer_root, expected_sha256):
             "under_consumer_root": under_root,
             "sha256": sha,
             "digest_matches": (sha == expected_sha256.lower()) if expected_sha256 else True,
-            "connected_to": conns,
+            "connected_to": color_conns,
             "bound_shading_engines": sorted(bound_engines),
         }
     return {

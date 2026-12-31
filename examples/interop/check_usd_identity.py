@@ -480,6 +480,7 @@ def _check_maya_roundtrip(
         and tc.get("under_consumer_root")
         and tc.get("digest_matches")
         and tc.get("connected_to")
+        and tc.get("bound_shading_engines")
     )
     uv_ok = {"Lightmap", "UVMap"}.issubset(set(native_data.get("uv_sets", [])))
     return {
