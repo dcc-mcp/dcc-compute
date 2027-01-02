@@ -289,6 +289,13 @@ pub static OPERATIONS: &[Operation] = &[
         "motion/reduce.json"
     ),
     operation!(
+        "motion", "motion", "quality", "compute_motion_ops__quality",
+        "Measure signed stance gaps, support-relative drift, tracking and seam discontinuities in world-space motion samples.",
+        "motion-quality", dcc_compute_motion::quality::inspect,
+        ports::Spec::new("tracks", "findings", ports::Array, "meters", "world", Some("seconds")),
+        "motion/quality.json"
+    ),
+    operation!(
         "mesh", "pcg", "scatter", "compute_pcg_ops__scatter",
         "Sample weighted coplanar placements with minimum spacing and a bounded attempt count. Optional disjoint tiles assign ownership after global acceptance.",
         "pcg-scatter", dcc_compute_mesh::scatter::scatter,

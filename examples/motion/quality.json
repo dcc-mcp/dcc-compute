@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "revision": "stride-a",
+  "unit": "meters",
+  "coordinate_space": "world",
+  "times_s": [0, 0.25, 0.5, 0.75, 1],
+  "limits": {
+    "drift_m": 0.005,
+    "gap_m": 0.01,
+    "tracking_m": 0.01,
+    "velocity_change_m_s": 3,
+    "acceleration_change_m_s2": 32,
+    "seam_m": 0.001,
+    "seam_velocity_m_s": 0.02
+  },
+  "tracks": [
+    {
+      "object_id": "actor",
+      "joint_id": "foot",
+      "confidence": 1,
+      "positions_m": [[0,0,0],[0.02,-0.015,0],[0.25,0.2,0],[0.5,0,0],[0.5,0,0]],
+      "loop_delta_m": [0.5,0,0],
+      "contacts": [
+        {"first": 0,"last": 1,"support_id": "floor","normal": [0,1,0],"targets_m": [[0,0,0],[0,0,0]]},
+        {"first": 3,"last": 4,"support_id": "floor","normal": [0,1,0],"targets_m": [[0.5,0,0],[0.5,0,0]]}
+      ]
+    },
+    {
+      "object_id": "actor",
+      "joint_id": "hand",
+      "confidence": 0.9,
+      "positions_m": [[0,1,0],[0.1,1,0],[0.2,1,0],[0.3,1,0],[0.4,1,0]],
+      "contacts": [
+        {"first": 1,"last": 3,"support_id": "cup","targets_m": [[0.1,1,0],[0.2,1,0],[0.3,1,0]]}
+      ]
+    }
+  ]
+}
