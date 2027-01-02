@@ -173,6 +173,14 @@ const CASES: &[Case] = &[
         "schema_version",
     ),
     (
+        "motion",
+        "motion",
+        "quality",
+        "compute_motion_ops__quality",
+        "motion/quality.json",
+        "schema_version",
+    ),
+    (
         "mesh",
         "pcg",
         "scatter",

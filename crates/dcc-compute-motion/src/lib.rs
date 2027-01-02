@@ -1,5 +1,7 @@
 //! Editable rigid-joint clips, in seconds, metres and XYZW unit quaternions.
 //! No retargeting, scale, time warps or cubic interpolation.
+pub mod quality;
+
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
