@@ -167,6 +167,14 @@ const CASES: &[Case] = &[
     (
         "motion",
         "motion",
+        "retarget",
+        "compute_motion_ops__retarget",
+        "motion/retarget.json",
+        "schema_version",
+    ),
+    (
+        "motion",
+        "motion",
         "reduce",
         "compute_motion_ops__reduce_keys",
         "motion/reduce.json",

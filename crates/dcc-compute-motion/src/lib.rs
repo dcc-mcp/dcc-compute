@@ -1,9 +1,11 @@
 //! Editable rigid-joint clips, in seconds, metres and XYZW unit quaternions.
-//! No retargeting, scale, time warps or cubic interpolation.
-pub mod quality;
+//! Rigid channels only. Scale, time warps and cubic interpolation are unsupported.
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+
+pub mod quality;
+pub mod retarget;
 
 type V = [f64; 3];
 type Q = [f64; 4];
@@ -192,9 +194,12 @@ fn valid(v: &[f64]) -> bool {
     v.iter().all(|x| x.is_finite() && x.abs() <= 1e12)
 }
 fn validate(c: &Clip) -> Result<Layout, String> {
+    validate_layout(c, false)
+}
+fn validate_layout(c: &Clip, allow_empty: bool) -> Result<Layout, String> {
     if c.joints.is_empty()
         || c.joints.len() > 256
-        || c.tracks.is_empty()
+        || (!allow_empty && c.tracks.is_empty())
         || c.tracks.len() > 256
         || c.tracks.iter().map(|t| t.keys.len()).sum::<usize>() > 1024
         || !c.duration_s.is_finite()

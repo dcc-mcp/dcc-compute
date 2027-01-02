@@ -282,6 +282,13 @@ pub static OPERATIONS: &[Operation] = &[
         "hair/ribbon.json"
     ),
     operation!(
+        "motion", "motion", "retarget", "compute_motion_ops__retarget",
+        "Transfer explicitly mapped rigid motion between rest frames, preserving unselected target tracks.",
+        "motion-retarget", dcc_compute_motion::retarget::transfer,
+        ports::Spec::new("source", "clip", ports::Object, "meters", "joint_local", Some("seconds")),
+        "motion/retarget.json"
+    ),
+    operation!(
         "motion", "motion", "reduce", "compute_motion_ops__reduce_keys",
         "Reduce editable rigid hierarchy tracks under scalar, local and world motion budgets. Protect events and STEP discontinuities.",
         "motion-reduce", dcc_compute_motion::reduce,

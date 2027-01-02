@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "revision": "reach-layer-01",
+  "source_revision": "rig-a-01",
+  "target_revision": "rig-b-07",
+  "unit": "meters",
+  "timebase": "seconds",
+  "handedness": "right",
+  "source_up": "y",
+  "target_up": "y",
+  "source_to_target_xyzw": [0,0,0,1],
+  "root_translation_scale": 2,
+  "links": [
+    {"source": "base", "target": "root", "weight": 1},
+    {"source": "wrist", "target": "hand", "weight": 1}
+  ],
+  "source": {
+    "duration_s": 1,
+    "joints": [
+      {"id":"base","translation_m":[0,0,0],"rotation_xyzw":[0,0,0,1]},
+      {"id":"wrist","parent":"base","translation_m":[1,0,0],"rotation_xyzw":[0,0,0,1]},
+      {"id":"digit","parent":"wrist","translation_m":[0,0.5,0],"rotation_xyzw":[0,0,0,1]}
+    ],
+    "tracks":[
+      {"id":"move","joint_id":"base","channel":"translation_m","interpolation":"linear","keys":[
+        {"id":"start","time_s":0,"value":[0,0,0],"protected":true},
+        {"id":"end","time_s":1,"value":[1,0,0],"protected":true}
+      ]},
+      {"id":"twist","joint_id":"wrist","channel":"rotation_xyzw","interpolation":"linear","keys":[
+        {"id":"w0","time_s":0,"value":[0,0,0,1]},
+        {"id":"w1","time_s":1,"value":[0.7071067811865476,0,0,0.7071067811865476],"protected":true}
+      ]}
+    ]
+  },
+  "target": {
+    "duration_s":1,
+    "joints":[
+      {"id":"root","translation_m":[0,0,0],"rotation_xyzw":[0,0,0.7071067811865476,0.7071067811865476]},
+      {"id":"hand","parent":"root","translation_m":[0,-2,0],"rotation_xyzw":[0,0,0,1]},
+      {"id":"finger","parent":"hand","translation_m":[1,0,0],"rotation_xyzw":[0,0,0,1]}
+    ],
+    "tracks":[]
+  }
+}
